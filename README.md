@@ -35,7 +35,7 @@ Plik nie opuszcza przeglądarki. Do Workera i modelu trafia odczytany z niego te
 
 - **Workers AI przez binding.** W projekcie nie ma klucza API, więc nie ma co wyciec.
 - **Jedno wywołanie do 60 tys. znaków.** Model widzi całą umowę naraz. Dłuższy tekst jest dzielony na granicach stron, a opisy części scala osobne wywołanie.
-- **Fakty sprawdza kod, nie model.** Kwota, data lub nazwa, której nie ma w tekście, wypada z wyniku. To samo dotyczy zdań podsumowania ze zmyśloną kwotą. Kwoty i daty mają numer strony (`sourcePage`).
+- **Fakty sprawdza kod, nie model.** Kwota, data lub nazwa, której nie ma w tekście, wypada z wyniku. To samo dotyczy zdań podsumowania ze zmyśloną kwotą. Gdy po odrzuceniu zostaje ich za mało, aplikacja raz pyta model ponownie. Kwoty i daty mają numer strony (`sourcePage`).
 - **Sprawdzanie działa w przeglądarce.** Darmowy Worker ma 10 ms procesora na żądanie, a analiza tekstu 12 stron zajmowała ponad 40 ms.
 - **Ukryte polecenia w PDF.** Trzy warstwy: wycięcie podejrzanych zdań, prompt traktujący dokument jako dane i sprawdzenie wyniku w tekście. Użytkownik widzi ostrzeżenie.
 - **Skany.** OCR czyta do 3 stron w 8 sekund. Skanem jest też strona z obrazem i krótką stopką. Nieodczytana strona daje ostrzeżenie, także w pliku JSON (`warnings`).
@@ -77,5 +77,6 @@ Wdrożenie: `npm run deploy:api`, zmienna repozytorium `VITE_API_URL`, potem pus
 - Sprawdzenie w tekście potwierdza, że kwota istnieje, ale nie, że model dobrze ją opisał. Zdania bez kwot nie są sprawdzane.
 - Data w kolejności amerykańskiej (3/12/2026) jest odrzucana, bo nie wiadomo, co jest dniem.
 - Daty zapisane bez roku lub słownie („14 dni od zawarcia”) nie trafiają do wyniku.
-- Pliki językowe OCR są pobierane z CDN jsDelivr.
+- Silnik i pliki językowe OCR oraz dekodery skanów są pobierane z CDN jsDelivr.
+- W skanie granice kolumn giną, więc „2 szt.” obok „400 zł” może zostać odczytane jako 2400 zł.
 - Limit to 300 stron i 240 tys. znaków.
