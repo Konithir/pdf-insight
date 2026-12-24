@@ -9,10 +9,7 @@ import { useAnalysis } from './useAnalysis';
 
 export function App() {
   const [history, setHistory] = useState(loadHistory);
-  const remember = useCallback(
-    (analysis: Analysis) => setHistory((entries) => addToHistory(entries, analysis)),
-    [],
-  );
+  const remember = useCallback((analysis: Analysis) => setHistory(addToHistory(analysis)), []);
   const { state, start, reset, show } = useAnalysis(remember);
 
   return (

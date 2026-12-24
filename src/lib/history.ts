@@ -27,14 +27,15 @@ function save(entries: HistoryEntry[]): HistoryEntry[] {
   try {
     localStorage.setItem(KEY, JSON.stringify(entries));
   } catch {
-    // Brak miejsca lub tryb prywatny: historia działa do zamknięcia karty.
+    // Brak miejsca lub tryb prywatny: wpis zostaje widoczny do kolejnej analizy.
   }
   return entries;
 }
 
-export function addToHistory(entries: readonly HistoryEntry[], analysis: Analysis) {
+/** Czyta aktualny zapis, żeby druga karta nie przywróciła wyczyszczonej historii. */
+export function addToHistory(analysis: Analysis) {
   const entry = { id: crypto.randomUUID(), createdAt: new Date().toISOString(), analysis };
-  return save([entry, ...entries].slice(0, MAX_ENTRIES));
+  return save([entry, ...loadHistory()].slice(0, MAX_ENTRIES));
 }
 
 export const clearHistory = () => save([]);

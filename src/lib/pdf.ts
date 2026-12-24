@@ -12,6 +12,8 @@ export interface ExtractedPdf {
 
 /** Strona z mniejszą liczbą znaków jest traktowana jak skan. */
 const MIN_TEXT_CHARS = 20;
+/** Skan może mieć stopkę z tekstem, dlatego krótkie strony sprawdzamy też pod kątem obrazów. */
+const SPARSE_TEXT_CHARS = 150;
 
 async function readPageText(page: PDFPageProxy): Promise<string> {
   const { items } = await page.getTextContent();
@@ -61,7 +63,11 @@ export async function extractPdf(
       pages.push({ page: number, text });
       total += text.length;
       if (total > LIMITS.totalChars) throw tooMuchText();
-      if (text.length < MIN_TEXT_CHARS) scans.push(page);
+      const isScan =
+        text.length < MIN_TEXT_CHARS ||
+        (text.length < SPARSE_TEXT_CHARS &&
+          (await page.getOperatorList()).fnArray.includes(pdfjs.OPS.paintImageXObject));
+      if (isScan) scans.push(page);
     }
 
     const warnings: string[] = [];

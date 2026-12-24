@@ -2,7 +2,7 @@ import type { PDFPageProxy } from 'pdfjs-dist';
 
 /** OCR jest wolny, więc ma twarde limity. Reszta stron trafia do ostrzeżenia. */
 const MAX_PAGES = 3;
-const TIME_BUDGET_MS = 12_000;
+const TIME_BUDGET_MS = 8_000;
 const RENDER_SCALE = 2;
 /** Strona o ogromnych wymiarach nie może zająć całej pamięci przeglądarki. */
 const MAX_PIXELS = 12_000_000;
