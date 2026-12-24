@@ -1,5 +1,5 @@
 import type { PDFPageProxy } from 'pdfjs-dist';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { LIMITS, type Page } from '../../shared/schema';
 import { UserError } from './errors';
 import { recognizePages } from './ocr';
@@ -15,20 +15,30 @@ const MIN_TEXT_CHARS = 20;
 /** Skan może mieć stopkę z tekstem, dlatego krótkie strony sprawdzamy też pod kątem obrazów. */
 const SPARSE_TEXT_CHARS = 150;
 
+/** Odstęp szerszy niż ten (w punktach) oddziela kolumny, a nie słowa. */
+const COLUMN_GAP = 10;
+
+/** Zaznacza kolumny, bo bez tego „2 szt. | 400 zł” czytałoby się jak „2 400 zł”. */
 async function readPageText(page: PDFPageProxy): Promise<string> {
   const { items } = await page.getTextContent();
   return items
-    .map((item) => ('str' in item ? item.str + (item.hasEOL ? '\n' : '') : ''))
+    .map((item) => {
+      if (!('str' in item)) return '';
+      const isGap = item.str.trim() === '' && item.width >= COLUMN_GAP;
+      return (isGap ? ' | ' : item.str) + (item.hasEOL ? '\n' : '');
+    })
     .join('')
     .trim();
 }
 
 function describeOpenError(error: unknown): UserError {
   const name = error instanceof Error ? error.name : '';
+  if (name === 'PasswordException') {
+    return new UserError('Ten PDF jest zabezpieczony hasłem. Wgraj wersję bez hasła.');
+  }
+  if (name === 'InvalidPDFException') return new UserError('Ten PDF jest uszkodzony.');
   return new UserError(
-    name === 'PasswordException'
-      ? 'Ten PDF jest zabezpieczony hasłem. Wgraj wersję bez hasła.'
-      : 'Nie udało się otworzyć pliku. PDF może być uszkodzony.',
+    'Nie udało się otworzyć pliku. Zaktualizuj przeglądarkę lub wgraj inny PDF.',
   );
 }
 
@@ -41,10 +51,15 @@ export async function extractPdf(
   signal: AbortSignal,
 ) {
   // pdf.js waży ponad 1 MB, więc pobieramy go dopiero po wybraniu pliku.
-  const pdfjs = await import('pdfjs-dist');
+  // Wersja „legacy” działa też w przeglądarkach sprzed roku i starszych.
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
-  const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
+  const task = pdfjs.getDocument({
+    data: new Uint8Array(await file.arrayBuffer()),
+    // Dekodery czarno-białych skanów (JBIG2, faks) i JPEG 2000.
+    wasmUrl: `https://cdn.jsdelivr.net/npm/pdfjs-dist@${pdfjs.version}/wasm/`,
+  });
   try {
     const pdf = await task.promise.catch((error: unknown) => {
       throw describeOpenError(error);
@@ -55,6 +70,8 @@ export async function extractPdf(
 
     const pages: Page[] = [];
     const scans: PDFPageProxy[] = [];
+    const { paintImageXObject, paintInlineImageXObject, paintImageMaskXObject } = pdfjs.OPS;
+    const images = [paintImageXObject, paintInlineImageXObject, paintImageMaskXObject];
     let total = 0;
     for (let number = 1; number <= pdf.numPages; number += 1) {
       signal.throwIfAborted();
@@ -63,11 +80,13 @@ export async function extractPdf(
       pages.push({ page: number, text });
       total += text.length;
       if (total > LIMITS.totalChars) throw tooMuchText();
-      const isScan =
-        text.length < MIN_TEXT_CHARS ||
-        (text.length < SPARSE_TEXT_CHARS &&
-          (await page.getOperatorList()).fnArray.includes(pdfjs.OPS.paintImageXObject));
-      if (isScan) scans.push(page);
+      if (text.length < SPARSE_TEXT_CHARS) {
+        const { fnArray } = await page.getOperatorList();
+        // Pusta strona nie ma obrazu ani rysunku, więc nie zajmuje miejsca w kolejce OCR.
+        const drawings =
+          text.length < MIN_TEXT_CHARS ? [...images, pdfjs.OPS.constructPath] : images;
+        if (drawings.some((operation) => fnArray.includes(operation))) scans.push(page);
+      }
     }
 
     const warnings: string[] = [];
