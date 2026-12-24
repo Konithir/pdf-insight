@@ -11,32 +11,34 @@ Na zrzucie: `samples/umowa-testowa.pdf`, uruchomienie lokalne z modelem zastępc
 ## Jak to działa
 
 ```text
-Przeglądarka (GitHub Pages)                  Cloudflare Worker
-plik PDF -> pdf.js -> tekst stron  -- POST -> usunięcie poleceń dla AI
-            skan -> OCR                       model (Workers AI) -> JSON
-                                              Zod, jedna ponowna próba
-widok, plik .json, historia  <-- wynik --     sprawdzenie kwot, dat i nazw w tekście
+Przeglądarka (GitHub Pages)                    Cloudflare Worker
+plik PDF -> pdf.js, a skan -> OCR
+         -> usunięcie poleceń dla AI -- POST -> limity i walidacja
+                                                model (Workers AI) -> JSON
+sprawdzenie kwot, dat i nazw         <- wynik - Zod, jedna ponowna próba
+widok, plik .json, historia
 ```
 
 Plik nie opuszcza przeglądarki. Do Workera i modelu trafia odczytany z niego tekst.
 
-| Folder           | Zawartość                                                  |
-| ---------------- | ---------------------------------------------------------- |
-| `shared/`        | schematy Zod wspólne dla strony i Workera                  |
-| `src/lib/`       | odczyt PDF, OCR, historia, formatowanie                    |
-| `src/api/`       | wywołanie Workera i walidacja odpowiedzi                   |
-| `src/components` | widoki                                                     |
-| `worker/src/`    | API: limity, prompt, model, sprawdzanie wyników            |
-| `tests/`         | testy Vitest                                               |
-| `samples/`       | zmyślona umowa z pułapkami: ukryte polecenie, waluty, skan |
+| Folder           | Zawartość                                                    |
+| ---------------- | ------------------------------------------------------------ |
+| `shared/`        | schematy Zod wspólne dla strony i Workera                    |
+| `src/lib/`       | odczyt PDF, OCR, filtr poleceń, sprawdzanie wyniku, historia |
+| `src/api/`       | wywołanie Workera i walidacja odpowiedzi                     |
+| `src/components` | widoki                                                       |
+| `worker/src/`    | API: limity, prompt, model, walidacja schematu               |
+| `tests/`         | testy Vitest                                                 |
+| `samples/`       | zmyślona umowa z pułapkami: ukryte polecenie, waluty, skan   |
 
 ## Decyzje
 
 - **Workers AI przez binding.** W projekcie nie ma klucza API, więc nie ma co wyciec.
 - **Jedno wywołanie do 60 tys. znaków.** Model widzi całą umowę naraz. Dłuższy tekst jest dzielony na granicach stron, a opisy części scala osobne wywołanie.
-- **Fakty sprawdza kod, nie model.** Kwota, data lub nazwa, której nie ma w tekście, wypada z wyniku. Kwoty i daty mają numer strony (`sourcePage`).
+- **Fakty sprawdza kod, nie model.** Kwota, data lub nazwa, której nie ma w tekście, wypada z wyniku. To samo dotyczy zdań podsumowania ze zmyśloną kwotą. Kwoty i daty mają numer strony (`sourcePage`).
+- **Sprawdzanie działa w przeglądarce.** Darmowy Worker ma 10 ms procesora na żądanie, a analiza tekstu 12 stron zajmowała ponad 40 ms.
 - **Ukryte polecenia w PDF.** Trzy warstwy: wycięcie podejrzanych zdań, prompt traktujący dokument jako dane i sprawdzenie wyniku w tekście. Użytkownik widzi ostrzeżenie.
-- **Skany.** OCR czyta do 3 stron w 12 sekund. Nieodczytana strona daje ostrzeżenie, także w pliku JSON (`warnings`).
+- **Skany.** OCR czyta do 3 stron w 8 sekund. Skanem jest też strona z obrazem i krótką stopką. Nieodczytana strona daje ostrzeżenie, także w pliku JSON (`warnings`).
 - **Podsumowanie jako lista zdań.** Dzięki temu limit 3-5 zdań da się sprawdzić bez potykania się o „sp. z o.o.”.
 
 ## Bezpieczeństwo
@@ -59,11 +61,10 @@ npm run dev
 
 Kontrola: `npm run lint`, `npm test`, `npm run build`.
 
-| Zmienna           | Gdzie                                     | Znaczenie                         |
-| ----------------- | ----------------------------------------- | --------------------------------- |
-| `VITE_API_URL`    | `.env.local`, zmienna repozytorium GitHub | adres Workera, nie jest sekretem  |
-| `ALLOWED_ORIGINS` | `worker/wrangler.toml`                    | domeny, które mogą wywoływać API  |
-| `MODELS`          | `worker/wrangler.toml`                    | modele Workers AI, kolejność prób |
+| Zmienna           | Gdzie                                     | Znaczenie                        |
+| ----------------- | ----------------------------------------- | -------------------------------- |
+| `VITE_API_URL`    | `.env.local`, zmienna repozytorium GitHub | adres Workera, nie jest sekretem |
+| `ALLOWED_ORIGINS` | `worker/wrangler.toml`                    | domeny, które mogą wywoływać API |
 
 Wdrożenie: `npm run deploy:api`, zmienna repozytorium `VITE_API_URL`, potem push do `main` (GitHub Actions: lint, testy, build, deploy). Bez tej zmiennej strona nie jest publikowana.
 
@@ -73,7 +74,8 @@ Wdrożenie: `npm run deploy:api`, zmienna repozytorium `VITE_API_URL`, potem pus
 - Limit żądań Cloudflare liczy osobno w każdej lokalizacji, więc jest przybliżony.
 - Nagłówek `Origin` da się podrobić poza przeglądarką, więc obcy skrypt może zużyć dzienny limit AI. Na darmowym planie kończy się to komunikatem, nie rachunkiem. W wersji produkcyjnej dodałbym Turnstile.
 - Historia w `localStorage` jest wspólna dla całej domeny `konithir.github.io`.
-- Sprawdzenie w tekście potwierdza, że kwota istnieje, ale nie, że model dobrze ją opisał.
+- Sprawdzenie w tekście potwierdza, że kwota istnieje, ale nie, że model dobrze ją opisał. Zdania bez kwot nie są sprawdzane.
+- Data w kolejności amerykańskiej (3/12/2026) jest odrzucana, bo nie wiadomo, co jest dniem.
 - Daty zapisane bez roku lub słownie („14 dni od zawarcia”) nie trafiają do wyniku.
 - Pliki językowe OCR są pobierane z CDN jsDelivr.
 - Limit to 300 stron i 240 tys. znaków.
