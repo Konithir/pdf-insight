@@ -3,7 +3,7 @@ import { z } from 'zod';
 /**
  * Jedno źródło prawdy o formacie danych. Korzysta z niego i przeglądarka, i Worker.
  *
- * - ModelOutputSchema: to, czego oczekujemy od modelu (z cytatami jako dowodem),
+ * - ModelOutputSchema: odpowiedź modelu i Workera (z cytatami jako dowodem),
  * - AnalysisSchema: to, co widzi użytkownik i co trafia do pliku JSON.
  */
 
@@ -87,9 +87,12 @@ export const DateSchema = z.object({
   sourcePage: z.number().int().positive(),
 });
 
-/** Odpowiedź API. Nazwę pliku i liczbę stron dopisuje przeglądarka, model ich nie zna. */
-export const ApiResultSchema = z.object({
-  document: ModelDocumentSchema,
+/** Wynik dla użytkownika. Nazwę pliku i liczbę stron dopisuje przeglądarka, model ich nie zna. */
+export const AnalysisSchema = z.object({
+  document: ModelDocumentSchema.extend({
+    fileName: nonEmpty,
+    pages: z.number().int().positive(),
+  }),
   summary: nonEmpty,
   keyPoints,
   entities: z.object({ organizations: z.array(nonEmpty), people: z.array(nonEmpty) }),
@@ -99,13 +102,6 @@ export const ApiResultSchema = z.object({
   warnings: z.array(nonEmpty),
 });
 
-export const AnalysisSchema = ApiResultSchema.extend({
-  document: ModelDocumentSchema.extend({
-    fileName: nonEmpty,
-    pages: z.number().int().positive(),
-  }),
-});
-
 export const ApiErrorSchema = z.object({
   error: z.object({ code: nonEmpty, message: nonEmpty }),
 });
@@ -113,5 +109,4 @@ export const ApiErrorSchema = z.object({
 export type Page = z.infer<typeof PageSchema>;
 export type ModelOutput = z.infer<typeof ModelOutputSchema>;
 export type MergeOutput = z.infer<typeof MergeOutputSchema>;
-export type ApiResult = z.infer<typeof ApiResultSchema>;
 export type Analysis = z.infer<typeof AnalysisSchema>;

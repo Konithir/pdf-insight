@@ -8,6 +8,8 @@ export function formatAmount(value: number, currency: string): string {
     style: 'currency',
     currency,
     currencyDisplay: 'code',
+    // Stawki za kWh lub minutę mają więcej miejsc niż grosze.
+    maximumFractionDigits: 4,
   }).format(value);
 }
 

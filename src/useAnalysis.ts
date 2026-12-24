@@ -3,7 +3,9 @@ import type { Analysis } from '../shared/schema';
 import { requestAnalysis } from './api/analyze';
 import { toUserMessage } from './lib/errors';
 import { assertPdf } from './lib/file';
+import { removeInjections } from './lib/injection';
 import { extractPdf } from './lib/pdf';
+import { verifyAnalysis } from './lib/verify';
 
 export type AnalysisState =
   | { status: 'idle' }
@@ -42,8 +44,23 @@ export function useAnalysis(onDone: (analysis: Analysis) => void) {
         const pdf = await extractPdf(file, setStage, signal);
         signal.throwIfAborted();
         setStage('Analizuję treść');
-        const analysis = await requestAnalysis(file.name, pdf, signal);
+        const { pages, flaggedPages } = removeInjections(
+          pdf.pages.filter(({ text }) => text !== ''),
+        );
+        const output = await requestAnalysis(pages, signal);
         signal.throwIfAborted();
+        const warnings = [...pdf.warnings];
+        if (flaggedPages.length > 0) {
+          warnings.push(
+            `Dokument zawiera tekst, który wygląda na polecenie dla AI (strona ${flaggedPages.join(', ')}). Został pominięty.`,
+          );
+        }
+        const analysis = verifyAnalysis(output, {
+          fileName: file.name,
+          pageCount: pdf.pageCount,
+          pages,
+          warnings,
+        });
         setState({ status: 'done', analysis });
         onDone(analysis);
       } catch (error) {

@@ -24,11 +24,11 @@ const DESCRIPTION_FIELDS = `- document.language: kod ISO 639-1 głównego język
 - keyPoints: 3-7 konkretnych ustaleń, najlepiej z liczbą lub terminem.
 - keywords: 3-10 słów kluczowych.`;
 
+/** Treść PDF nie może udawać znacznika końca dokumentu. */
+const withoutTags = (text: string) => text.replaceAll('<', '‹').replaceAll('>', '›');
+
 function renderPages(pages: readonly Page[]): string {
-  // Znacznik zamykający w treści PDF nie może udawać końca danych.
-  return pages
-    .map(({ page, text }) => `[strona ${page}]\n${text.replace(/<\/?dokument>/gi, '')}`)
-    .join('\n\n');
+  return pages.map(({ page, text }) => `[strona ${page}]\n${withoutTags(text)}`).join('\n\n');
 }
 
 export function extractionPrompt(pages: readonly Page[]): Prompt {
@@ -40,7 +40,7 @@ ${DESCRIPTION_FIELDS}
 - organizations: pełne nazwy firm i instytucji będących stronami lub uczestnikami. Bez nazw produktów.
 - people: imię i nazwisko w mianowniku, bez funkcji i tytułów.
 - amounts: najważniejsze kwoty, do 20. Najpierw wynagrodzenie, opłaty, limity i kary. Pomiń pojedyncze pozycje cennika.
-  value to liczba (184500.00), currency to kod ISO 4217 (zł to PLN).
+  value to liczba (184500.00), na korektach ze znakiem minus, currency to kod ISO 4217 (zł to PLN).
   context mówi krótko, czego dotyczy kwota: netto lub brutto, okres (np. miesięcznie), a przy kwotach odrzuconych, budżetowych i historycznych także to.
 - dates: najważniejsze daty, do 20, RRRR-MM-DD, z krótkim context. Tylko pełne daty zapisane wprost. Nie wyliczaj terminów typu „14 dni od”.
 - quote: dosłowny, krótki fragment dokumentu (do 12 słów) zawierający tę kwotę lub datę.`,
@@ -64,6 +64,6 @@ Pierwsza część zwykle zawiera tytuł, datę i strony dokumentu.
 
 Pola:
 ${DESCRIPTION_FIELDS}`,
-    user: `<dokument>\n${JSON.stringify(notes).replace(/<\/?dokument>/gi, '')}\n</dokument>\n\nPołącz opisy w jeden JSON.`,
+    user: `<dokument>\n${withoutTags(JSON.stringify(notes))}\n</dokument>\n\nPołącz opisy w jeden JSON.`,
   };
 }

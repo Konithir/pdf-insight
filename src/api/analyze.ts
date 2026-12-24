@@ -1,22 +1,23 @@
 import {
-  type Analysis,
-  AnalysisSchema,
   ApiErrorSchema,
-  ApiResultSchema,
+  type ModelOutput,
+  ModelOutputSchema,
+  type Page,
 } from '../../shared/schema';
 import { UserError } from '../lib/errors';
-import type { ExtractedPdf } from '../lib/pdf';
+
+/** Worker sam kończy po 27 s. Ten limit chroni przed zerwanym połączeniem. */
+const REQUEST_TIMEOUT_MS = 35_000;
 
 export async function requestAnalysis(
-  fileName: string,
-  { pages, pageCount, warnings }: ExtractedPdf,
+  pages: readonly Page[],
   signal: AbortSignal,
-): Promise<Analysis> {
+): Promise<ModelOutput> {
   const response = await fetch(new URL('/analyze', import.meta.env.VITE_API_URL), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pages: pages.filter((page) => page.text !== '') }),
-    signal,
+    body: JSON.stringify({ pages }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
   }).catch((error: unknown) => {
     if (signal.aborted) throw error;
     throw new UserError('Brak połączenia z usługą analizy. Sprawdź internet i spróbuj ponownie.');
@@ -30,11 +31,7 @@ export async function requestAnalysis(
     );
   }
 
-  const result = ApiResultSchema.safeParse(body);
+  const result = ModelOutputSchema.safeParse(body);
   if (!result.success) throw new UserError('Usługa analizy zwróciła niepoprawne dane.');
-  return AnalysisSchema.parse({
-    ...result.data,
-    document: { fileName, pages: pageCount, ...result.data.document },
-    warnings: [...warnings, ...result.data.warnings],
-  } satisfies Analysis);
+  return result.data;
 }

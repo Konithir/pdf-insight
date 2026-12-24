@@ -2,7 +2,11 @@ import { z } from 'zod';
 import type { Prompt } from './prompts';
 
 /** Minimalny kontrakt, dzięki któremu testy podstawiają własny model. */
-export type RunModel = (prompt: Prompt, jsonSchema: object) => Promise<unknown>;
+export type RunModel = (
+  prompt: Prompt,
+  jsonSchema: Record<string, unknown>,
+  attempt: number,
+) => Promise<unknown>;
 
 export class ModelOutputError extends Error {}
 
@@ -12,6 +16,16 @@ const ResponseSchema = z.union([
     choices: z.array(z.object({ message: z.object({ content: z.string() }) })).min(1),
   }),
 ]);
+
+/** Schemat Zod i jego wersja dla modelu, liczona raz przy starcie, a nie przy każdym żądaniu. */
+export interface Contract<T> {
+  schema: z.ZodType<T>;
+  jsonSchema: Record<string, unknown>;
+}
+export const toContract = <T>(schema: z.ZodType<T>): Contract<T> => ({
+  schema,
+  jsonSchema: z.toJSONSchema(schema),
+});
 
 /** Modele zwracają JSON jako obiekt, tekst albo tekst w bloku ```json. */
 export function parseModelResponse(raw: unknown): unknown {
@@ -31,13 +45,12 @@ export function parseModelResponse(raw: unknown): unknown {
   }
 }
 
-/** Jedna próba i jedno ponowienie, z podaniem modelowi listy błędów. Potem wyjątek. */
+/** Najwyżej dwie próby. Druga dostaje listę błędów pierwszej. Potem wyjątek. */
 export async function askForJson<T>(
   run: RunModel,
   prompt: Prompt,
-  schema: z.ZodType<T>,
+  { schema, jsonSchema }: Contract<T>,
 ): Promise<T> {
-  const jsonSchema = z.toJSONSchema(schema);
   let problem = '';
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -46,7 +59,7 @@ export async function askForJson<T>(
       : prompt.user;
     try {
       const result = schema.safeParse(
-        parseModelResponse(await run({ system: prompt.system, user }, jsonSchema)),
+        parseModelResponse(await run({ system: prompt.system, user }, jsonSchema, attempt)),
       );
       if (result.success) return result.data;
       problem = result.error.issues

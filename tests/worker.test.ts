@@ -10,7 +10,6 @@ function setup(run: () => Promise<unknown> = async () => ({ response: modelOutpu
     AI: { run: ai },
     RATE_LIMITER: { limit: async () => ({ success: ok }) },
     ALLOWED_ORIGINS: ORIGIN,
-    MODELS: 'pierwszy, drugi',
   } as unknown as Env;
   const send = (body: unknown, headers: Record<string, string> = {}, method = 'POST') => {
     const json = JSON.stringify(body);
@@ -67,5 +66,44 @@ describe('Worker', () => {
     });
     expect((await send({ pages })).status).toBe(200);
     expect(ai).toHaveBeenCalledTimes(2);
+  });
+
+  it('po błędnym JSON-ie pyta drugi model', async () => {
+    const { ai, send } = setup(async () => ({
+      response: ai.mock.calls.length === 1 ? 'nie' : modelOutput,
+    }));
+    expect((await send({ pages })).status).toBe(200);
+    expect(ai.mock.calls.map(([model]: unknown[]) => model)).toEqual([
+      '@cf/google/gemma-4-26b-a4b-it',
+      '@cf/zai-org/glm-4.7-flash',
+    ]);
+  });
+
+  it('przechodzi na drugi model, gdy pierwszy milczy', async () => {
+    vi.useFakeTimers();
+    const { ai, send } = setup(() =>
+      ai.mock.calls.length === 1
+        ? new Promise(() => undefined)
+        : Promise.resolve({ response: modelOutput }),
+    );
+    const response = send({ pages });
+    await vi.advanceTimersByTimeAsync(17_000);
+    vi.useRealTimers();
+    expect((await response).status).toBe(200);
+  });
+
+  it('wyłącza rozumowanie i podaje schemat w formacie Workers AI', async () => {
+    const { ai, send } = setup();
+    await send({ pages });
+    expect(ai).toHaveBeenCalledWith(
+      '@cf/google/gemma-4-26b-a4b-it',
+      expect.objectContaining({
+        chat_template_kwargs: { enable_thinking: false },
+        response_format: {
+          type: 'json_schema',
+          json_schema: { name: 'analiza', schema: expect.objectContaining({ type: 'object' }) },
+        },
+      }),
+    );
   });
 });

@@ -7,13 +7,18 @@ export interface Env {
   RATE_LIMITER: RateLimit;
   /** Dozwolone adresy demo, po przecinku. */
   ALLOWED_ORIGINS: string;
-  /** Modele Workers AI w kolejności prób, po przecinku. */
-  MODELS: string;
 }
 
 /** Polskie znaki zajmują w UTF-8 do 2 bajtów, reszta to zapas na składnię JSON. */
 const MAX_BODY_BYTES = LIMITS.totalChars * 3;
 const DEADLINE_MS = 27_000;
+/** Po tym czasie zostaje jeszcze szansa dla modelu zapasowego. */
+const MODEL_TIMEOUT_MS = 17_000;
+
+/**
+ * Modele w kolejności prób. Oba przyjmują to samo zapytanie, co pilnuje kompilator.
+ */
+const MODELS = ['@cf/google/gemma-4-26b-a4b-it', '@cf/zai-org/glm-4.7-flash'] as const;
 
 class TimeoutError extends Error {}
 
@@ -27,30 +32,39 @@ function withDeadline<T>(promise: Promise<T>, deadline: number): Promise<T> {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-/** Próbuje modeli po kolei: gdy pierwszy jest niedostępny, pyta następny. */
+/**
+ * Gdy model zawiedzie lub milczy zbyt długo, pyta następny. Ponowna próba po błędnym JSON-ie
+ * zaczyna od drugiego modelu, bo ten sam zwykle powtarza swój błąd.
+ */
 function createRunner(env: Env, deadline: number): RunModel {
-  return async ({ system, user }, jsonSchema) => {
-    let lastError: unknown = new Error('Brak skonfigurowanego modelu.');
-    for (const model of splitList(env.MODELS)) {
+  return async ({ system, user }, jsonSchema, attempt) => {
+    let lastError: unknown;
+    const order = attempt === 0 ? MODELS : MODELS.toReversed();
+    for (const model of order) {
+      if (Date.now() >= deadline) break;
       try {
         return await withDeadline(
-          env.AI.run(model as keyof AiModels, {
+          env.AI.run(model, {
             messages: [
               { role: 'system', content: system },
               { role: 'user', content: user },
             ],
-            response_format: { type: 'json_schema', json_schema: jsonSchema },
+            response_format: {
+              type: 'json_schema',
+              json_schema: { name: 'analiza', schema: jsonSchema },
+            },
+            // Rozumowanie zużyłoby czas i tokeny, a zadanie to odczyt danych.
+            chat_template_kwargs: { enable_thinking: false },
             temperature: 0.1,
-            max_tokens: 6000,
+            max_completion_tokens: 6000,
           }),
-          deadline,
+          Math.min(deadline, Date.now() + MODEL_TIMEOUT_MS),
         );
       } catch (error) {
-        if (error instanceof TimeoutError) throw error;
         lastError = error;
       }
     }
-    throw lastError;
+    throw lastError ?? new TimeoutError();
   };
 }
 
