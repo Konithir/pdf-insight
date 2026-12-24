@@ -1,0 +1,79 @@
+# PDF Insight
+
+Wczytuje plik PDF, streszcza go w 3-5 zdaniach i zamienia treść w dane JSON o stałym schemacie.
+
+**Demo:** https://konithir.github.io/pdf-insight/
+
+![Wynik analizy zmyślonej umowy z folderu samples](docs/wynik.jpg)
+
+Na zrzucie: `samples/umowa-testowa.pdf`, uruchomienie lokalne z modelem zastępczym (gpt-6.3-astra).
+
+## Jak to działa
+
+```text
+Przeglądarka (GitHub Pages)                  Cloudflare Worker
+plik PDF -> pdf.js -> tekst stron  -- POST -> usunięcie poleceń dla AI
+            skan -> OCR                       model (Workers AI) -> JSON
+                                              Zod, jedna ponowna próba
+widok, plik .json, historia  <-- wynik --     sprawdzenie kwot, dat i nazw w tekście
+```
+
+Plik nie opuszcza przeglądarki. Do Workera i modelu trafia odczytany z niego tekst.
+
+| Folder           | Zawartość                                                  |
+| ---------------- | ---------------------------------------------------------- |
+| `shared/`        | schematy Zod wspólne dla strony i Workera                  |
+| `src/lib/`       | odczyt PDF, OCR, historia, formatowanie                    |
+| `src/api/`       | wywołanie Workera i walidacja odpowiedzi                   |
+| `src/components` | widoki                                                     |
+| `worker/src/`    | API: limity, prompt, model, sprawdzanie wyników            |
+| `tests/`         | testy Vitest                                               |
+| `samples/`       | zmyślona umowa z pułapkami: ukryte polecenie, waluty, skan |
+
+## Decyzje
+
+- **Workers AI przez binding.** W projekcie nie ma klucza API, więc nie ma co wyciec.
+- **Jedno wywołanie do 60 tys. znaków.** Model widzi całą umowę naraz. Dłuższy tekst jest dzielony na granicach stron, a opisy części scala osobne wywołanie.
+- **Fakty sprawdza kod, nie model.** Kwota, data lub nazwa, której nie ma w tekście, wypada z wyniku. Kwoty i daty mają numer strony (`sourcePage`).
+- **Ukryte polecenia w PDF.** Trzy warstwy: wycięcie podejrzanych zdań, prompt traktujący dokument jako dane i sprawdzenie wyniku w tekście. Użytkownik widzi ostrzeżenie.
+- **Skany.** OCR czyta do 3 stron w 12 sekund. Nieodczytana strona daje ostrzeżenie, także w pliku JSON (`warnings`).
+- **Podsumowanie jako lista zdań.** Dzięki temu limit 3-5 zdań da się sprawdzić bez potykania się o „sp. z o.o.”.
+
+## Bezpieczeństwo
+
+- CORS tylko dla domeny demo, 5 analiz na minutę z jednego adresu IP, limit rozmiaru treści.
+- Worker nie zapisuje dokumentów, a do logów trafia tylko typ błędu.
+- Historia jest w `localStorage` i można ją wyczyścić.
+
+## Uruchomienie lokalne
+
+Wymagany Node 22 lub nowszy i darmowe konto Cloudflare.
+
+```sh
+npm ci
+cp .env.example .env.local
+npx wrangler login
+npm run dev:api -- --var ALLOWED_ORIGINS:http://localhost:5173
+npm run dev
+```
+
+Kontrola: `npm run lint`, `npm test`, `npm run build`.
+
+| Zmienna           | Gdzie                                     | Znaczenie                         |
+| ----------------- | ----------------------------------------- | --------------------------------- |
+| `VITE_API_URL`    | `.env.local`, zmienna repozytorium GitHub | adres Workera, nie jest sekretem  |
+| `ALLOWED_ORIGINS` | `worker/wrangler.toml`                    | domeny, które mogą wywoływać API  |
+| `MODELS`          | `worker/wrangler.toml`                    | modele Workers AI, kolejność prób |
+
+Wdrożenie: `npm run deploy:api`, zmienna repozytorium `VITE_API_URL`, potem push do `main` (GitHub Actions: lint, testy, build, deploy). Bez tej zmiennej strona nie jest publikowana.
+
+## Znane ograniczenia
+
+- Darmowy limit Workers AI jest dzienny. Po jego wyczerpaniu aplikacja pokazuje komunikat.
+- Limit żądań Cloudflare liczy osobno w każdej lokalizacji, więc jest przybliżony.
+- Nagłówek `Origin` da się podrobić poza przeglądarką, więc obcy skrypt może zużyć dzienny limit AI. Na darmowym planie kończy się to komunikatem, nie rachunkiem. W wersji produkcyjnej dodałbym Turnstile.
+- Historia w `localStorage` jest wspólna dla całej domeny `konithir.github.io`.
+- Sprawdzenie w tekście potwierdza, że kwota istnieje, ale nie, że model dobrze ją opisał.
+- Daty zapisane bez roku lub słownie („14 dni od zawarcia”) nie trafiają do wyniku.
+- Pliki językowe OCR są pobierane z CDN jsDelivr.
+- Limit to 300 stron i 240 tys. znaków.
