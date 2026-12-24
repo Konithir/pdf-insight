@@ -38,8 +38,13 @@ describe('hasMoney', () => {
     // Tabele, w których waluta jest tylko w nagłówku.
     ['(PLN) 1 usługa 500,00 23% 115,00 615,00', 500, 'PLN'],
     ['1 55 350,00 23% 12 730,50', 55350, 'PLN'],
-    ['szt. 2 400,00 800,00', 400, 'PLN'],
-    ['100 000 200 000', 200_000, 'PLN'],
+    ['Usługa | 2 | 400,00 zł | 800,00 zł', 400, 'PLN'],
+    ['100 000 | 200 000', 200_000, 'PLN'],
+    ['Kwoty w PLN: | 500 | 115 | 615', 615, 'PLN'],
+    ['od 100 do 200 zł', 100, 'PLN'],
+    ['NIP 5252248481 500,00 zł', 500, 'PLN'],
+    ['Rok 2024 150 000 zł', 150_000, 'PLN'],
+    ['100 US$', 100, 'USD'],
   ])('potwierdza „%s”: %d %s', (text, value, currency) => {
     expect(containsMoney(text, value, currency)).toBe(true);
   });
@@ -54,6 +59,9 @@ describe('hasMoney', () => {
     ['inną walutę', 'licencja 10 000 EUR, serwis 500 PLN', 10_000, 'PLN'],
     ['zgubiony skrót „mln”', 'wzrost o 4,2 mln zł', 4.2, 'PLN'],
     ['zgubiony minus', 'korekta: -1 230,00 PLN', 1230, 'PLN'],
+    ['liczbę sklejoną z ilością', 'Usługa | 2 | 400,00 zł', 2400, 'PLN'],
+    ['numer wiersza w tabeli', '1 | Usługa | 400,00 zł', 1, 'PLN'],
+    ['„zł” na początku innego słowa', '500 złożonych zamówień', 500, 'PLN'],
     ['procent', 'rabat 12,50%', 12.5, 'PLN'],
     ['datę', 'dnia 12.03.2026', 12.03, 'PLN'],
   ])('odrzuca %s', (_name, text, value, currency) => {
@@ -77,6 +85,12 @@ describe('containsDate', () => {
     (text) => expect(containsDate(text, '2026-03-12')).toBe(true),
   );
 
+  it('czyta zakres z dwoma miesiącami', () => {
+    expect(containsDate('12.03–15.04.2026', '2026-03-12')).toBe(true);
+    expect(containsDate('12.03–15.04.2026', '2026-04-15')).toBe(true);
+    expect(containsDate('12.03–15.04.2026', '2026-04-03')).toBe(false);
+  });
+
   it('nie myli dnia 12 z dniem 2', () => {
     expect(containsDate('12.03.2026', '2026-03-02')).toBe(false);
   });
@@ -95,8 +109,16 @@ describe('containsName i containsCurrency', () => {
     ['przez Panią Ewę Lis', 'Ewa Lis'],
     ['z Adamem Krawcem', 'Adam Krawiec'],
     ['Orlen Spółką Akcyjną', 'Orlen S.A.'],
+    ['Orlen SA', 'Orlen S.A.'],
+    ['ABC spółka z o.o.', 'ABC sp. z o.o.'],
+    ['Annę Kowal-\nczyk', 'Anna Kowalczyk'],
   ])('rozpoznaje odmianę: %s', (text, name) => {
     expect(containsName(text, name)).toBe(true);
+  });
+
+  it('nie myli podobnych nazwisk ani powtórzonego imienia', () => {
+    expect(containsName('Jan Nowak', 'Jan Nowacki')).toBe(false);
+    expect(containsName('Jan Kowalski', 'Jan Jan')).toBe(false);
   });
 
   it('nie składa osoby z imienia i nazwiska dwóch różnych osób', () => {
@@ -107,5 +129,12 @@ describe('containsName i containsCurrency', () => {
   it('łączy symbol waluty z kodem ISO', () => {
     expect(containsCurrency('100 zł', 'PLN')).toBe(true);
     expect(containsCurrency('100 zł', 'EUR')).toBe(false);
+    expect(containsCurrency('termin złożenia oferty', 'PLN')).toBe(false);
+  });
+});
+
+describe('duże dokumenty', () => {
+  it('radzi sobie z długim ciągiem liczb bez jednostek', () => {
+    expect(findAmounts('111 '.repeat(30_000)).length).toBeGreaterThan(1000);
   });
 });

@@ -21,7 +21,10 @@ function uniqueBy<T>(items: readonly T[], key: (item: T) => string): T[] {
   });
 }
 
-interface Source {
+/** Opis z tyloma zmyślonymi kwotami, że nie da się go naprawić. Warto zapytać model jeszcze raz. */
+export class UnverifiedError extends UserError {}
+
+export interface Source {
   fileName: string;
   pageCount: number;
   /** Te same strony, które dostał model. */
@@ -36,7 +39,7 @@ interface Source {
 export function verifyAnalysis(output: ModelOutput, source: Source): Analysis {
   const pages = source.pages.map((page) => ({ ...page, amounts: findAmounts(page.text) }));
   const wholeText = pages.map((page) => page.text).join('\n');
-  const allAmounts = findAmounts(wholeText);
+  const allAmounts = pages.flatMap((page) => page.amounts);
 
   const amounts = output.amounts.flatMap(({ value, currency, context, quote }) => {
     if (!containsCurrency(wholeText, currency)) return [];
@@ -49,24 +52,26 @@ export function verifyAnalysis(output: ModelOutput, source: Source): Analysis {
     const sourcePage = findSourcePage(pages, quote, (page) => containsDate(page.text, date));
     return sourcePage === null ? [] : [{ date, context, sourcePage }];
   });
-  const names = (items: readonly string[]) =>
-    uniqueBy(items, normalize).filter((name) => containsName(wholeText, name));
-
   const isSupported = (sentence: string) => !hasUnsupportedAmount(sentence, allAmounts);
   const sentences = output.summarySentences.filter(isSupported);
   const keyPoints = output.keyPoints.filter(isSupported);
   if (sentences.length < 3 || keyPoints.length < 3) {
-    throw new UserError(
+    throw new UnverifiedError(
       'Model podał w opisie kwoty, których nie ma w dokumencie. Spróbuj ponownie.',
     );
   }
 
+  const isNameSupported = (name: string) => containsName(wholeText, name);
+  const { document } = output;
+  const hasDate = document.date !== null && containsDate(wholeText, document.date);
   const rejected =
-    output.amounts.length +
-    output.dates.length +
-    output.summarySentences.length +
-    output.keyPoints.length -
-    (amounts.length + dates.length + sentences.length + keyPoints.length);
+    output.amounts.length -
+    amounts.length +
+    (output.dates.length - dates.length) +
+    (output.summarySentences.length - sentences.length) +
+    (output.keyPoints.length - keyPoints.length) +
+    [...output.organizations, ...output.people].filter((name) => !isNameSupported(name)).length +
+    (document.date !== null && !hasDate ? 1 : 0);
   const warnings = [...source.warnings];
   if (rejected > 0) {
     warnings.push(
@@ -74,13 +79,13 @@ export function verifyAnalysis(output: ModelOutput, source: Source): Analysis {
     );
   }
 
-  const { document } = output;
+  const names = (items: readonly string[]) => uniqueBy(items, normalize).filter(isNameSupported);
   return AnalysisSchema.parse({
     document: {
       fileName: source.fileName,
       pages: source.pageCount,
       ...document,
-      date: document.date !== null && containsDate(wholeText, document.date) ? document.date : null,
+      date: hasDate ? document.date : null,
     },
     summary: sentences.join(' '),
     keyPoints,

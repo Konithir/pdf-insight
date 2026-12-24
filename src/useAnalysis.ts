@@ -5,7 +5,7 @@ import { toUserMessage } from './lib/errors';
 import { assertPdf } from './lib/file';
 import { removeInjections } from './lib/injection';
 import { extractPdf } from './lib/pdf';
-import { verifyAnalysis } from './lib/verify';
+import { type Source, UnverifiedError, verifyAnalysis } from './lib/verify';
 
 export type AnalysisState =
   | { status: 'idle' }
@@ -47,20 +47,24 @@ export function useAnalysis(onDone: (analysis: Analysis) => void) {
         const { pages, flaggedPages } = removeInjections(
           pdf.pages.filter(({ text }) => text !== ''),
         );
-        const output = await requestAnalysis(pages, signal);
-        signal.throwIfAborted();
         const warnings = [...pdf.warnings];
         if (flaggedPages.length > 0) {
           warnings.push(
             `Dokument zawiera tekst, który wygląda na polecenie dla AI (strona ${flaggedPages.join(', ')}). Został pominięty.`,
           );
         }
-        const analysis = verifyAnalysis(output, {
+        const source: Source = {
           fileName: file.name,
           pageCount: pdf.pageCount,
           pages,
           warnings,
+        };
+        const request = async () => verifyAnalysis(await requestAnalysis(pages, signal), source);
+        const analysis = await request().catch((error: unknown) => {
+          if (error instanceof UnverifiedError) return request();
+          throw error;
         });
+        signal.throwIfAborted();
         setState({ status: 'done', analysis });
         onDone(analysis);
       } catch (error) {

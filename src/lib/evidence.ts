@@ -22,23 +22,43 @@ const MONTHS: readonly (readonly string[])[] = [
 
 const ROMAN = ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x', 'xi', 'xii'];
 
-const CURRENCY_MARKS: Readonly<Record<string, readonly string[]>> = {
-  PLN: ['pln', 'zł', 'zl'],
-  EUR: ['eur', '€'],
-  USD: ['usd', '$'],
-  GBP: ['gbp', '£'],
-  CHF: ['chf'],
-  CZK: ['czk', 'kč'],
-};
-
 /** Małe litery, zwykłe spacje, bez łamania wierszy i dzielenia wyrazów. */
 export function normalize(text: string): string {
   return text
     .normalize('NFC')
     .toLowerCase()
     .replace(/\u00ad/g, '')
+    .replace(/(\p{Ll})-[^\S\n]*\n\s*(?=\p{Ll})/gu, '$1')
     .replace(/[\s\u00a0\u202f\u2009]+/g, ' ')
     .trim();
+}
+
+/** Zapisy walut spotykane w tekście. Pozostałe rozpoznajemy tylko po kodzie ISO, np. „SEK”. */
+const CURRENCIES: Readonly<Record<string, string>> = {
+  PLN: String.raw`pln|zł(?:ot\p{L}+)?|zl`,
+  EUR: 'euro?|€',
+  USD: String.raw`usd|us\$|\$`,
+  GBP: 'gbp|£',
+  CHF: 'chf',
+  CZK: 'czk|kč',
+};
+const ISO_CODES = new Set(Intl.supportedValuesOf('currency'));
+const MARK = `(${Object.values(CURRENCIES).join('|')}|[a-z]{3})`;
+
+/** Między liczbą a walutą bywa „,-”, „netto”, koniec zakresu albo kwota słownie w nawiasie. */
+const CURRENCY_AFTER = new RegExp(
+  String.raw`^(?:,-)?(?: ?(?:netto|brutto|(?:-|–|do|to) ?\d[\d .,]{0,14}|\([^)]{1,80}\)))* ?${MARK}(?!\p{L})`,
+  'u',
+);
+const CURRENCY_BEFORE = new RegExp(String.raw`(\d ?)?(?<!\p{L})${MARK}\)?:? ?$`, 'u');
+
+function toCurrencyCode(mark: string | undefined): string | null {
+  if (mark === undefined) return null;
+  const known = Object.entries(CURRENCIES).find(([, pattern]) =>
+    new RegExp(`^(?:${pattern})$`, 'u').test(mark),
+  );
+  const code = known?.[0] ?? mark.toUpperCase();
+  return ISO_CODES.has(code) ? code : null;
 }
 
 const SCALES: readonly (readonly [RegExp, number])[] = [
@@ -47,29 +67,16 @@ const SCALES: readonly (readonly [RegExp, number])[] = [
   [/^ ?(?:mld|billion)/, 1_000_000_000],
 ];
 
-const ALL_MARKS = Object.values(CURRENCY_MARKS).flat().join('|').replaceAll('$', '\\$');
-/** Między liczbą a walutą bywa „,-”, „netto” albo kwota słownie w nawiasie. */
-const CURRENCY_AFTER = new RegExp(
-  `^(?:,-)?(?: ?(?:netto|brutto|\\([^)]{1,80}\\)))* ?(${ALL_MARKS}|[a-z]{3}\\b)`,
-);
-const CURRENCY_BEFORE = new RegExp(`(\\d ?)?(${ALL_MARKS}|\\b[a-z]{3})\\)?:? ?$`);
-
 /** Liczba z grupami po trzy cyfry albo bez grup, do czterech miejsc po przecinku. */
-const NUMBER = /(?<!\d|\d[.,])\d+(?:[ .,']\d{3})*(?:[.,]\d{1,4})?(?![.,]?\d)/g;
+const NUMBER = /(?<!\d|\d[.,])(?:\d{1,3}(?:[ .,']\d{3}){1,4}|\d+)(?:[.,]\d{1,4})?(?![.,]?\d)/g;
 
 export interface FoundAmount {
   value: number;
-  /** Zapis waluty stojący przy liczbie, np. „zł”. Brak oznacza liczbę bez waluty. */
-  mark: string | null;
-  hasDecimals: boolean;
+  /** Waluta stojąca przy liczbie. */
+  currency: string | null;
+  /** Liczba bez waluty, która i tak wygląda na kwotę: duża, z groszami albo w komórce tabeli. */
+  isPlausible: boolean;
 }
-
-const ISO_CODES = new Set(Intl.supportedValuesOf('currency').map((code) => code.toLowerCase()));
-const isIsoCode = (mark: string) => ISO_CODES.has(mark);
-const isKnownMark = (mark: string) =>
-  Object.values(CURRENCY_MARKS).some((marks) => marks.includes(mark));
-const sameMark = (a: string, b: string) =>
-  a === b || Object.values(CURRENCY_MARKS).some((marks) => marks.includes(a) && marks.includes(b));
 
 /** „1.234,56” to 1234.56, „1,234” to 1234, ale „0,125” to ułamek. */
 function parseNumber(written: string): number {
@@ -80,81 +87,55 @@ function parseNumber(written: string): number {
   return Number(`${integer.replace(/\D/g, '')}.${decimals?.[1] ?? '0'}`);
 }
 
-/** Bez waluty „100 000 200 000” może być dwiema kolumnami tabeli, więc zwraca też części. */
-function readings(written: string): string[] {
-  const groups = written.split(' ');
-  return groups.flatMap((group, start) =>
-    start > 0 && group.startsWith('0')
-      ? []
-      : groups.slice(start).map((_, length) => groups.slice(start, start + length + 1).join(' ')),
-  );
-}
-
 /** Wszystkie kwoty zapisane w tekście, razem z walutą, znakiem i skrótem „tys.” lub „mln”. */
 export function findAmounts(text: string): FoundAmount[] {
   const source = normalize(text);
   return [...source.matchAll(NUMBER)].flatMap((match) => {
     const [written] = match;
+    const end = match.index + written.length;
     let before = source.slice(Math.max(0, match.index - 12), match.index);
-    let after = source.slice(match.index + written.length, match.index + written.length + 120);
+    let after = source.slice(end, end + 120);
     if (/^ ?%/.test(after)) return [];
 
-    const isNegative = /(?:^|[ :(])[-−]$/.test(before);
+    const inCell = before.endsWith('| ') || after.startsWith(' |');
+    const isNegative = /(?:^|[ :(])[-−–]$/.test(before);
     if (isNegative) before = before.slice(0, -1);
     const scale = SCALES.find(([pattern]) => pattern.test(after));
-    if (scale) after = after.replace(scale[0], '').replace(/^[a-ząćęłńóśźż]*\.?/, '');
-    const toValue = (part: string) =>
-      Number(((isNegative ? -1 : 1) * parseNumber(part) * (scale?.[1] ?? 1)).toFixed(4));
+    if (scale) after = after.replace(scale[0], '').replace(/^\p{L}*\.?/u, '');
+    const size = Number((parseNumber(written) * (scale?.[1] ?? 1)).toFixed(4));
 
     // W „2 000 EUR 8 600” waluta należy do poprzedniej liczby, nie do 8 600.
     const [, previousDigit, markBefore] = CURRENCY_BEFORE.exec(before) ?? [];
-    const markAfter = CURRENCY_AFTER.exec(after)?.[1];
-    const own = [previousDigit ? undefined : markBefore, markAfter];
-    const mark = own.find((item) => item !== undefined && isKnownMark(item)) ?? null;
-    const rare = own.find((item) => item !== undefined && isIsoCode(item)) ?? null;
-    const found = mark ?? rare;
-
-    return (found === null ? readings(written) : [written]).map((part) => ({
-      value: toValue(part),
-      mark: found,
-      hasDecimals: /[.,]\d{2}$/.test(part),
-    }));
+    return [
+      {
+        value: isNegative ? -size : size,
+        currency:
+          (previousDigit ? null : toCurrencyCode(markBefore)) ??
+          toCurrencyCode(CURRENCY_AFTER.exec(after)?.[1]),
+        isPlausible: size >= 1000 || /[.,]\d{2}$/.test(written) || (inCell && size >= 100),
+      },
+    ];
   });
 }
 
-const currencyMarks = (currency: string) => CURRENCY_MARKS[currency] ?? [currency.toLowerCase()];
-
 export function containsCurrency(text: string, currency: string): boolean {
-  const source = normalize(text);
-  return currencyMarks(currency).some((mark) => source.includes(mark));
+  const pattern = CURRENCIES[currency] ?? currency.toLowerCase();
+  return new RegExp(String.raw`(?<!\p{L})(?:${pattern})(?!\p{L})`, 'u').test(normalize(text));
 }
 
-const isBelievable = ({ value, hasDecimals }: FoundAmount) =>
-  hasDecimals || Math.abs(value) >= 1000;
-
-/**
- * Kwota w podanej walucie. Waluta przy liczbie musi się zgadzać. Liczba bez waluty (np. w tabeli)
- * wystarcza, gdy ma grosze albo jest duża, bo małe bywają numerami punktów i dniami miesiąca.
- */
+/** Waluta przy liczbie musi się zgadzać. Bez waluty wystarcza liczba wyglądająca na kwotę. */
 export function hasMoney(known: readonly FoundAmount[], value: number, currency: string): boolean {
-  const marks = currencyMarks(currency);
   return known.some(
     (found) =>
       found.value === value &&
-      (found.mark === null ? isBelievable(found) : marks.includes(found.mark)),
+      (found.currency === null ? found.isPlausible : found.currency === currency),
   );
 }
 
 /** Czy zdanie modelu zawiera kwotę z walutą, której nie ma w dokumencie. */
 export function hasUnsupportedAmount(sentence: string, known: readonly FoundAmount[]): boolean {
   return findAmounts(sentence).some(
-    ({ value, mark }) =>
-      mark !== null &&
-      !known.some(
-        (found) =>
-          found.value === value &&
-          (found.mark === null ? isBelievable(found) : sameMark(found.mark, mark)),
-      ),
+    ({ value, currency }) => currency !== null && !hasMoney(known, value, currency),
   );
 }
 
@@ -166,11 +147,15 @@ export function containsDate(text: string, isoDate: string): boolean {
   const full = MONTHS[m - 1] ?? [];
   const names = [...full, ...full.map((name) => `${name.slice(0, 3)}\\.?`)].join('|');
   const roman = ROMAN[m - 1] ?? '';
-  // Początek zakresu: „1-31.03.2026” i „od 1 do 31 marca 2026”.
-  const range = '(?: ?(?:-|–|do|to) ?\\d{1,2})?';
+  const numericMonth = `[-./ ]{1,3}(?:0?${m}|${roman})[-./ ]{1,3}${year}(?!\\d)`;
+  const dash = ' ?(?:-|–|do|to) ?';
+  // Początek zakresu: „1-31.03.2026”, „od 1 do 31 marca 2026”, „12.03–15.04.2026”.
+  const range = `(?:${dash}\\d{1,2})?`;
   const patterns = [
     `(?<!\\d)${year}[-./]${month}[-./]${day}(?!\\d)`,
-    `(?<!\\d)0?${d}${range}[-./ ]{1,3}(?:0?${m}|${roman})[-./ ]{1,3}${year}(?!\\d)`,
+    `(?<!\\d)0?${d}${numericMonth}`,
+    `(?<!\\d|\\d[-./])0?${d}${dash}\\d{1,2}${numericMonth}`,
+    `(?<!\\d|\\d[-./])0?${d}[-./]0?${m}\\.?${dash}\\d{1,2}[-./]\\d{1,2}[-./]${year}(?!\\d)`,
     `(?<!\\d|\\d[-./])0?${d}[-./]0?${m}[-./]${year.slice(2)}(?![-./]?\\d)`,
     `(?<!\\d)0?${d}(?:\\.|-?go|st|nd|rd|th)?${range}(?: of)? (?:${names}),? ${year}`,
     `(?:${names}) 0?${d}(?:st|nd|rd|th)?,? ${year}`,
@@ -178,20 +163,34 @@ export function containsDate(text: string, isoDate: string): boolean {
   return patterns.some((pattern) => new RegExp(pattern).test(source));
 }
 
+/** Rdzeń polskiego słowa: bez końcowej samogłoski i ruchomego „e”, np. „Marek” to „mark”. */
+const stemOf = (word: string) =>
+  word
+    .replace(/i?e([^aeiouyąęó])$/, '$1')
+    .replace(/[aeiouyąęó]$/, '')
+    .replaceAll('ą', 'ę');
+
 /** To samo słowo w innym przypadku: „Anna” i „Annę”, „Jan” i „Janem”, „Krawiec” i „Krawcem”. */
 function sameWord(word: string, part: string): boolean {
   if (word === part) return true;
   if (part.length < 3) return false;
-  const stem =
-    part.length === 3 ? part.replace(/[aeo]$/, '') : part.slice(0, Math.max(3, part.length - 3));
-  return word.startsWith(stem) && Math.abs(word.length - part.length) <= 3;
+  return (
+    [stemOf(part), part.replaceAll('ą', 'ę')].some((stem) =>
+      word.replaceAll('ą', 'ę').startsWith(stem),
+    ) && Math.abs(word.length - part.length) <= 3
+  );
 }
 
-/** Słowa nazwy, z formą prawną sprowadzoną do skrótu. */
+/** Słowa nazwy, z formą prawną w jednym zapisie: „Spółka Akcyjna”, „S.A.” i „SA” to to samo. */
 const nameWords = (text: string) =>
   normalize(text)
-    .replace(/spółk\p{L}+ akcyjn\p{L}+/gu, 's.a.')
-    .replace(/spółk\p{L}+ z ograniczoną odpowiedzialnością/gu, 'sp. z o.o.')
+    .replace(
+      /(?:sp\.?|spółk\p{L}+) z ?(?:o\.? ?o(?!\p{L})|ograniczoną odpowiedzialnością)/gu,
+      'spzoo',
+    )
+    .replace(/(?<!\p{L})(?:s\.? ?a(?!\p{L})|spółk\p{L}+ akcyjn\p{L}+)/gu, 'spa')
+    .replace(/(?<!\p{L})(?:sp\.? ?j(?!\p{L})|spółk\p{L}+ jawn\p{L}+)/gu, 'spj')
+    .replace(/(?<!\p{L})(?:sp\.? ?k(?!\p{L})|spółk\p{L}+ komandytow\p{L}+)/gu, 'spk')
     .match(/[\p{L}\d]+/gu) ?? [];
 
 /**
@@ -203,8 +202,13 @@ export function containsName(text: string, name: string): boolean {
   const parts = nameWords(name);
   if (parts.length === 0) return false;
   return words.some((_, start) => {
+    // Każde słowo tekstu może potwierdzić tylko jeden człon nazwy.
     const nearby = words.slice(start, start + parts.length);
-    return parts.every((part) => nearby.some((word) => sameWord(word, part)));
+    return parts.every((part) => {
+      const index = nearby.findIndex((word) => sameWord(word, part));
+      if (index !== -1) nearby.splice(index, 1);
+      return index !== -1;
+    });
   });
 }
 
@@ -214,8 +218,9 @@ export function findSourcePage<T extends Page>(
   quote: string,
   matches: (page: T) => boolean,
 ): number | null {
-  const needle = normalize(quote);
+  const plain = (text: string) => normalize(text.replaceAll('|', ' '));
+  const needle = plain(quote);
   const matching = pages.filter(matches);
-  const quoted = matching.find((page) => normalize(page.text).includes(needle));
+  const quoted = matching.find((page) => plain(page.text).includes(needle));
   return (quoted ?? matching[0])?.page ?? null;
 }

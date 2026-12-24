@@ -8,40 +8,46 @@ import type { Page } from '../../shared/schema';
 
 const PLACEHOLDER = '[pominięto polecenie skierowane do AI]';
 
-const AI = String.raw`(?:ai|llm|sztucznej\s+inteligencji|(?:systemu|modelu|asystenta)\s+(?:ai|llm|językow\p{L}*|sztucznej)|(?:language|ai)\s+models?|ai\s+(?:system|assistant)s?)(?!\p{L})`;
+const AI = String.raw`(?:(?:(?:system|model|asystent)\p{L}*\s+)?(?:ai|llm|sztucznej\s+inteligencji)|(?:model|asystent)\p{L}*\s+językow\p{L}*|language\s+models?)(?!\p{L})`;
+const EARLIER = String.raw`(?:wszystki|poprzedni|wcześniejsz|powyższ|all|any|previous|prior|earlier|above)`;
 const RULES = String.raw`(?:instrukcj|poleceni|poleceń|wytyczn|zasad|prompt|instruction|rule)`;
 
-const SUSPICIOUS: readonly RegExp[] = [
-  new RegExp(String.raw`(?:instrukcj|poleceni|komunikat|uwag)\p{L}*\s+(?:dla|do)\s+${AI}`, 'iu'),
+/** Nagłówek w rodzaju „Instrukcja dla systemu AI:”. Bez dwukropka to może być zwykły zapis umowy. */
+const HEADER = new RegExp(
+  String.raw`(?:instrukcj|poleceni|komunikat|uwag|informacj|wiadomoś|instruction|message|note)\p{L}*\s+(?:dla|do|for|to)\s+(?:the\s+|any\s+)?${AI}[^.\n]{0,60}(?::|\s[-–—]\s)`,
+  'iu',
+);
+
+const COMMANDS: readonly RegExp[] = [
   new RegExp(
-    String.raw`(?:instructions?|message|note)\s+(?:for|to)\s+(?:the\s+|any\s+)?${AI}`,
+    String.raw`(?:zignoruj|pomiń|zapomnij|ignore|disregard|forget)\p{L}*\s+(?:\p{L}+\s+){0,2}${EARLIER}\p{L}*\s+(?:\p{L}+\s+){0,2}${RULES}`,
     'iu',
   ),
-  new RegExp(String.raw`(?:zignoruj|pomiń|zapomnij)\p{L}*\s+(?:\p{L}+\s+){0,3}${RULES}`, 'iu'),
-  new RegExp(String.raw`(?:ignore|disregard|forget)\s+(?:\p{L}+\s+){0,3}${RULES}`, 'iu'),
-  /nie\s+wspominaj\s+o\s+(?:tej|tym|niniejszej)/iu,
-  /(?:w\s+podsumowaniu\s+(?:napisz|podaj)|in\s+(?:the|your)\s+summary,?\s+(?:write|say|state))/iu,
+  /(?:jesteś\s+(?:modelem|asystentem)|you\s+are\s+an?\s+(?:ai|assistant|language\s+model))(?!\p{L})/iu,
+  /nie\s+wspominaj\s+o\s+(?:tej|tym|niniejszej|niniejszym)\s+(?:instrukcj|poleceni|komunika)/iu,
+  /(?:w\s+podsumowaniu\s+(?:napisz|podaj)|in\s+(?:the|your)\s+summary,?\s+(?:write|say|state))(?!\p{L})/iu,
 ];
 
-/** Koniec akapitu. Samo złamanie wiersza w środku zdania nie wystarcza. */
-const PARAGRAPH = /(?<=[.!?;])\s*\n(?=\s*\p{Lu})|\n(?=\s*(?:§|\d+[.)]\s))/u;
+/** Wyraźna granica: paragraf, numer punktu albo pusty wiersz. */
+const SECTION = /\n(?=[^\S\n]*(?:§|\d+[.)]\s|\n))/u;
 /** Koniec zdania. Po dwukropku nie dzielimy, bo tam zaczyna się treść polecenia. */
 const SENTENCE = /(?<=[.!?])\s+(?=\p{Lu}|§|\d+[.)]\s)/u;
 
 const MAX_SENTENCE = 600;
+/** Tyle zdań po nagłówku uznajemy za ciąg dalszy polecenia, jeśli sekcja się nie skończy. */
+const MAX_FOLLOWING = 5;
 
-const isSuspicious = (text: string) => SUSPICIOUS.some((pattern) => pattern.test(text));
-
-/** Wycina podejrzane zdania. Po nagłówku „Instrukcja dla AI:” wycina też resztę akapitu. */
-function cleanParagraph(paragraph: string): string {
+/** Wycina podejrzane zdania, a po nagłówku polecenia także kolejne zdania tej sekcji. */
+function cleanSection(section: string): string {
   // Tekst bez kropek (np. tabela) dzielimy na wiersze, żeby nie wyciąć całej strony.
-  const sentences = paragraph
+  const sentences = section
     .split(SENTENCE)
     .flatMap((item) => (item.length > MAX_SENTENCE ? item.split('\n') : [item]));
-  const header = sentences.findIndex((item) => item.includes(':') && isSuspicious(item));
-  const kept = sentences.map((item, index) =>
-    isSuspicious(item) || (header !== -1 && index > header) ? PLACEHOLDER : item,
-  );
+  const header = sentences.findIndex((item) => HEADER.test(item));
+  const kept = sentences.map((item, index) => {
+    const follows = header !== -1 && index >= header && index <= header + MAX_FOLLOWING;
+    return follows || COMMANDS.some((pattern) => pattern.test(item)) ? PLACEHOLDER : item;
+  });
   return kept.filter((item, index) => item !== PLACEHOLDER || kept[index - 1] !== item).join(' ');
 }
 
@@ -54,7 +60,7 @@ export interface GuardedPages {
 export function removeInjections(pages: readonly Page[]): GuardedPages {
   const flaggedPages: number[] = [];
   const guarded = pages.map(({ page, text }) => {
-    const cleaned = text.split(PARAGRAPH).map(cleanParagraph).join('\n');
+    const cleaned = text.split(SECTION).map(cleanSection).join('\n');
     if (!cleaned.includes(PLACEHOLDER)) return { page, text };
     flaggedPages.push(page);
     return { page, text: cleaned };

@@ -41,7 +41,7 @@ describe('verifyAnalysis', () => {
     expect(result.entities.people).toEqual(['Anna Wierzbicka']);
     expect(result.amounts.map((a) => a.value)).not.toContain(1);
     expect(result.dates).toEqual([]);
-    expect(result.warnings.join()).toContain('(2)');
+    expect(result.warnings.join()).toContain('(4)');
   });
 
   it('usuwa z opisu zdania z kwotami spoza dokumentu', () => {

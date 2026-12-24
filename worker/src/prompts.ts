@@ -20,8 +20,8 @@ const DESCRIPTION_FIELDS = `- document.language: kod ISO 639-1 głównego język
 - document.type: "faktura", "umowa", "oferta", "raport" albo "inne". Decyduje dokument główny, nie załączniki.
 - document.title: tytuł z dokumentu albo null.
 - document.date: data zawarcia lub wystawienia dokumentu głównego, RRRR-MM-DD, albo null.
-- summarySentences: 3-5 pełnych zdań. Kto, co, na jak długo, za ile, najważniejsze warunki.
-- keyPoints: 3-7 konkretnych ustaleń, najlepiej z liczbą lub terminem.
+- summarySentences: 4-5 pełnych zdań. Kto, co, na jak długo, za ile, najważniejsze warunki.
+- keyPoints: 5-7 konkretnych ustaleń, najlepiej z liczbą lub terminem.
 - keywords: 3-10 słów kluczowych.`;
 
 /** Treść PDF nie może udawać znacznika końca dokumentu. */
