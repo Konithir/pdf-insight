@@ -18,10 +18,11 @@ Rzetelność:
 
 const DESCRIPTION_FIELDS = `- document.language: kod ISO 639-1 głównego języka.
 - document.type: "faktura", "umowa", "oferta", "raport" albo "inne". Decyduje dokument główny, nie załączniki.
-- document.title: tytuł z dokumentu albo null.
+- document.title: tytuł z pierwszej strony, bez nagłówka i stopki strony, albo null.
 - document.date: data zawarcia lub wystawienia dokumentu głównego, RRRR-MM-DD, albo null.
 - summarySentences: lista 4-5 krótkich zdań. Kto, co, na jak długo, za ile, najważniejsze warunki.
-- keyPoints: lista 5-7 konkretnych ustaleń, najlepiej z liczbą lub terminem.
+- keyPoints: lista 5-7 konkretnych ustaleń, najlepiej z liczbą lub terminem. Jeśli są kary lub limity, jedno ustalenie o nich.
+- Jeśli aneks lub korekta zmienia warunki, opisz zmianę w summarySentences i keyPoints: co było i co jest teraz.
 - keywords: 3-10 słów kluczowych.`;
 
 /** Bez wzoru model wpisuje całe streszczenie w jeden element listy, a resztę wypełnia śmieciami. */
@@ -44,11 +45,13 @@ export function extractionPrompt(pages: readonly Page[]): Prompt {
 Pola:
 ${DESCRIPTION_FIELDS}
 - organizations: pełne nazwy firm i instytucji będących stronami lub uczestnikami. Bez nazw produktów.
-- people: imię i nazwisko w mianowniku, bez funkcji i tytułów.
-- amounts: najważniejsze kwoty, do 20. Najpierw wynagrodzenie, opłaty, limity i kary. Pomiń pojedyncze pozycje cennika.
+- people: imię i nazwisko w mianowniku, bez funkcji i tytułów. „Annę Nowak” to „Anna Nowak”, „Marka Lisa” to „Marek Lis”.
+- amounts: najważniejsze kwoty, do 20. Przejrzyj cały dokument, także aneksy na końcu. Podaj każdą z tych, które są:
+  wynagrodzenie i opłaty (netto i brutto), kwoty zmienione aneksem, stawki, limity, budżet, zaliczka, każda kara umowna.
+  Pomiń pojedyncze pozycje cennika i kwoty etapów.
   value to liczba (184500.00), na korektach ze znakiem minus, currency to kod ISO 4217 (zł to PLN).
   context mówi krótko, czego dotyczy kwota: netto lub brutto, okres (np. miesięcznie), a przy kwotach odrzuconych, budżetowych i historycznych także to.
-- dates: najważniejsze daty, do 20, RRRR-MM-DD, z krótkim context. Tylko pełne daty zapisane wprost. Nie wyliczaj terminów typu „14 dni od”.
+- dates: najważniejsze daty, do 20, RRRR-MM-DD, z krótkim context. Także data aneksu i daty zmiany warunków. Tylko pełne daty zapisane wprost. Nie wyliczaj terminów typu „14 dni od”.
 - quote: dosłowny, krótki fragment dokumentu (do 12 słów) zawierający tę kwotę lub datę.
 
 Kształt odpowiedzi, każde zdanie i każde ustalenie to osobny element listy:
