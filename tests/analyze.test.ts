@@ -3,7 +3,7 @@ import { analyze, splitIntoChunks } from '../worker/src/analyze';
 import { ModelOutputError, parseModelResponse } from '../worker/src/llm';
 import { modelOutput, pages } from './fixtures';
 
-/** Zastępuje model: zwraca kolejne odpowiedzi i zapamiętuje prompty. */
+/** Zastępuje model: zwraca kolejne odpowiedzi i zapamiętuje prompty. Fakty i opis to 2 pytania. */
 function fakeModel(...answers: unknown[]) {
   const prompts: string[] = [];
   const run = async ({ user }: { user: string }) => {
@@ -14,30 +14,30 @@ function fakeModel(...answers: unknown[]) {
 }
 
 describe('analyze', () => {
-  it('zwraca odpowiedź modelu z jednego wywołania', async () => {
+  it('pyta równolegle o fakty i o opis, a potem łączy odpowiedzi', async () => {
     const { run, prompts } = fakeModel(modelOutput);
     await expect(analyze(pages, run)).resolves.toEqual(modelOutput);
-    expect(prompts).toHaveLength(1);
+    expect(prompts).toHaveLength(2);
   });
 
   it('ponawia raz po błędnej odpowiedzi', async () => {
     const { run, prompts } = fakeModel({ zly: true }, modelOutput);
     await expect(analyze(pages, run)).resolves.toBeDefined();
-    expect(prompts).toHaveLength(2);
-    expect(prompts[1]).toContain('Poprzednia odpowiedź była błędna');
+    expect(prompts).toHaveLength(3);
+    expect(prompts[2]).toContain('Poprzednia odpowiedź była błędna');
   });
 
   it('po drugiej błędnej odpowiedzi zgłasza błąd', async () => {
     const { run, prompts } = fakeModel({ zly: true });
     await expect(analyze(pages, run)).rejects.toBeInstanceOf(ModelOutputError);
-    expect(prompts).toHaveLength(2);
+    expect(prompts).toHaveLength(4);
   });
 
   it('długi dokument dzieli na części i scala opisy osobnym wywołaniem', async () => {
     const long = [...pages, { page: 3, text: 'Załącznik. '.repeat(6000) }];
     const { run, prompts } = fakeModel(modelOutput);
     const result = await analyze(long, run);
-    expect(prompts).toHaveLength(splitIntoChunks(long).length + 1);
+    expect(prompts).toHaveLength(splitIntoChunks(long).length * 2 + 1);
     expect(result.amounts).toHaveLength(modelOutput.amounts.length * splitIntoChunks(long).length);
   });
 });

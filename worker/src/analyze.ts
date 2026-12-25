@@ -1,15 +1,15 @@
 import {
-  type MergeOutput,
-  MergeOutputSchema,
+  type Description,
+  DescriptionSchema,
+  FactsSchema,
   type ModelOutput,
-  ModelOutputSchema,
   type Page,
 } from '../../shared/schema';
 import { askForJson, type RunModel, toContract } from './llm';
-import { extractionPrompt, mergePrompt } from './prompts';
+import { descriptionPrompt, factsPrompt, mergePrompt } from './prompts';
 
-const EXTRACTION = toContract(ModelOutputSchema);
-const MERGE = toContract(MergeOutputSchema);
+const FACTS = toContract(FactsSchema);
+const DESCRIPTION = toContract(DescriptionSchema);
 
 /** Tyle znaków mieści się w jednym wywołaniu; 12 stron umowy to około połowy. */
 export const CHUNK_CHARS = 60_000;
@@ -36,21 +36,30 @@ export function splitIntoChunks(pages: readonly Page[], maxChars = CHUNK_CHARS):
   return chunks;
 }
 
-/** Pyta model o dokument. Kwoty, daty i nazwy z części łączy kod, a opis osobne wywołanie. */
-export async function analyze(pages: readonly Page[], run: RunModel): Promise<ModelOutput> {
+async function describe(chunks: readonly Page[][], run: RunModel): Promise<Description> {
   const parts = await Promise.all(
-    splitIntoChunks(pages).map((chunk) => askForJson(run, extractionPrompt(chunk), EXTRACTION)),
+    chunks.map((chunk) => askForJson(run, descriptionPrompt(chunk), DESCRIPTION)),
   );
   const [first] = parts;
   if (!first) throw new Error('Brak tekstu do analizy.');
-  if (parts.length === 1) return first;
+  return parts.length === 1 ? first : askForJson(run, mergePrompt(parts), DESCRIPTION);
+}
 
-  const description: MergeOutput = await askForJson(run, mergePrompt(parts), MERGE);
+/**
+ * Fakty i opis to osobne, równoległe pytania. Przy jednym wspólnym model skracał listę kwot.
+ * Fakty z części długiego dokumentu łączy kod, a opisy jeszcze jedno wywołanie.
+ */
+export async function analyze(pages: readonly Page[], run: RunModel): Promise<ModelOutput> {
+  const chunks = splitIntoChunks(pages);
+  const [description, facts] = await Promise.all([
+    describe(chunks, run),
+    Promise.all(chunks.map((chunk) => askForJson(run, factsPrompt(chunk), FACTS))),
+  ]);
   return {
     ...description,
-    organizations: parts.flatMap((part) => part.organizations),
-    people: parts.flatMap((part) => part.people),
-    amounts: parts.flatMap((part) => part.amounts),
-    dates: parts.flatMap((part) => part.dates),
+    organizations: facts.flatMap((part) => part.organizations),
+    people: facts.flatMap((part) => part.people),
+    amounts: facts.flatMap((part) => part.amounts),
+    dates: facts.flatMap((part) => part.dates),
   };
 }

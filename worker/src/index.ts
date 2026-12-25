@@ -10,11 +10,14 @@ export interface Env {
   ALLOWED_ORIGINS: string;
 }
 
-/** Polskie znaki zajmują w UTF-8 do 2 bajtów, reszta to zapas na składnię JSON. */
-const MAX_BODY_BYTES = LIMITS.totalChars * 3;
+/** Znak zajmuje w UTF-8 do 3 bajtów, reszta to zapas na składnię JSON. */
+const MAX_BODY_BYTES = LIMITS.totalChars * 4;
 const DEADLINE_MS = 27_000;
-/** Po tym czasie zostaje jeszcze szansa dla modelu zapasowego. */
-const MODEL_TIMEOUT_MS = 12_000;
+/** Model główny odpowiada zwykle w 3-9 s, zapasowy w 15-20 s. Razem mieszczą się w limicie. */
+const BACKUP_AFTER_MS = 8_000;
+
+/** Zwykle wystarcza 1000. Limit ucina odpowiedź, w której model się zapętlił. */
+const MAX_TOKENS = 3000;
 
 const toInput = ({ system, user }: Prompt, jsonSchema: Record<string, unknown>) => ({
   messages: [
@@ -26,22 +29,19 @@ const toInput = ({ system, user }: Prompt, jsonSchema: Record<string, unknown>) 
     json_schema: { name: 'analiza', schema: jsonSchema },
   },
   temperature: 0.1,
-  max_completion_tokens: 4000,
+  max_completion_tokens: MAX_TOKENS,
 });
 
-/**
- * Modele w kolejności prób. Pierwszy odpowiada zwykle w 3-9 s, zapasowy w 15-20 s.
- * Oba mają ograniczone rozumowanie: zużyłoby czas i tokeny, a zadanie to odczyt danych.
- */
-const MODELS = [
-  (ai: Env['AI'], input: ReturnType<typeof toInput>) =>
-    ai.run('@cf/openai/gpt-oss-20b', { ...input, reasoning_effort: 'low' }),
-  (ai: Env['AI'], input: ReturnType<typeof toInput>) =>
-    ai.run('@cf/zai-org/glm-4.7-flash', {
-      ...input,
-      chat_template_kwargs: { enable_thinking: false },
-    }),
-];
+type ModelInput = ReturnType<typeof toInput>;
+
+/** Oba modele mają ograniczone rozumowanie: zużyłoby czas i tokeny, a zadanie to odczyt danych. */
+const askMain = (ai: Env['AI'], input: ModelInput): Promise<unknown> =>
+  ai.run('@cf/openai/gpt-oss-20b', { ...input, reasoning_effort: 'low' });
+const askBackup = (ai: Env['AI'], input: ModelInput): Promise<unknown> =>
+  ai.run('@cf/zai-org/glm-4.7-flash', {
+    ...input,
+    chat_template_kwargs: { enable_thinking: false },
+  });
 
 class TimeoutError extends Error {}
 
@@ -55,23 +55,15 @@ function withDeadline<T>(promise: Promise<T>, deadline: number): Promise<T> {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-/** Gdy model zawiedzie lub milczy zbyt długo, pyta następny. */
+/** Zapasowy model rusza, gdy główny zawiedzie lub milczy. Wygrywa ten, który odpowie pierwszy. */
 function createRunner(env: Env, deadline: number): RunModel {
-  return async (prompt, jsonSchema) => {
+  return (prompt, jsonSchema) => {
     const input = toInput(prompt, jsonSchema);
-    let lastError: unknown;
-    for (const ask of MODELS) {
-      if (Date.now() >= deadline) break;
-      try {
-        return await withDeadline(
-          ask(env.AI, input),
-          Math.min(deadline, Date.now() + MODEL_TIMEOUT_MS),
-        );
-      } catch (error) {
-        lastError = error;
-      }
-    }
-    throw lastError ?? new TimeoutError();
+    const main = askMain(env.AI, input);
+    const backup = withDeadline(main, Date.now() + BACKUP_AFTER_MS).catch(() =>
+      askBackup(env.AI, input),
+    );
+    return withDeadline(Promise.any([main, backup]), deadline);
   };
 }
 

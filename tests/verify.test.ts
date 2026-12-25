@@ -56,6 +56,16 @@ describe('verifyAnalysis', () => {
     expect(() => verify({ keyPoints })).toThrow(UserError);
   });
 
+  it('pomija walutę spoza ISO 4217 i powtórzone zdania', () => {
+    const [first = ''] = modelOutput.summarySentences;
+    const result = verify({
+      summarySentences: [...modelOutput.summarySentences, first],
+      amounts: [{ value: 184500, currency: 'ZZZ', context: 'x', quote: 'x' }],
+    });
+    expect(result.summary).toBe(modelOutput.summarySentences.join(' '));
+    expect(result.amounts).toEqual([]);
+  });
+
   it('łączy te same kwoty z kilku części dokumentu', () => {
     const result = verify({ amounts: [...modelOutput.amounts, ...modelOutput.amounts] });
     expect(result.amounts).toHaveLength(2);

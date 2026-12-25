@@ -26,4 +26,5 @@ export default tseslint.config(
       ],
     },
   },
+  { files: ['evals/**'], rules: { 'no-console': 'off' } },
 );

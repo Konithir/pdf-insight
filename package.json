@@ -13,6 +13,7 @@
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "test": "vitest run",
+    "eval": "vitest run --root . --config evals/vitest.config.ts --disable-console-intercept",
     "build": "npm run typecheck && vite build",
     "deploy:api": "wrangler deploy --config worker/wrangler.toml"
   },

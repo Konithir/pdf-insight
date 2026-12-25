@@ -13,7 +13,7 @@ export interface ExtractedPdf {
 /** Strona z mniejszą liczbą znaków jest traktowana jak skan. */
 const MIN_TEXT_CHARS = 20;
 /** Skan może mieć stopkę z tekstem, dlatego krótkie strony sprawdzamy też pod kątem obrazów. */
-const SPARSE_TEXT_CHARS = 150;
+const SPARSE_TEXT_CHARS = 400;
 
 /** Odstęp szerszy niż ten (w punktach) oddziela kolumny, a nie słowa. */
 const COLUMN_GAP = 10;
@@ -93,7 +93,10 @@ export async function extractPdf(
     if (scans.length > 0) {
       onStage('Odczytuję skany');
       const recognized = await recognizePages(scans, signal);
-      for (const page of pages) page.text = recognized.get(page.page) ?? page.text;
+      // Warstwa tekstowa jest pewniejsza niż OCR, więc zostaje, a odczyt ją uzupełnia.
+      for (const page of pages) {
+        page.text = `${page.text}\n\n${recognized.get(page.page) ?? ''}`.trim();
+      }
 
       const read = [...recognized.keys()];
       const unread = scans.map((page) => page.pageNumber).filter((n) => !recognized.has(n));

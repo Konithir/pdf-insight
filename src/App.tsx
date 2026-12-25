@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { Analysis } from '../shared/schema';
 import { History } from './components/History';
 import { Results } from './components/Results';
@@ -11,6 +11,17 @@ export function App() {
   const [history, setHistory] = useState(loadHistory);
   const remember = useCallback((analysis: Analysis) => setHistory(addToHistory(analysis)), []);
   const { state, start, reset, show } = useAnalysis(remember);
+
+  // Plik upuszczony poza polem otworzyłby się zamiast aplikacji.
+  useEffect(() => {
+    const stopOpening = (event: DragEvent) => event.preventDefault();
+    window.addEventListener('dragover', stopOpening);
+    window.addEventListener('drop', stopOpening);
+    return () => {
+      window.removeEventListener('dragover', stopOpening);
+      window.removeEventListener('drop', stopOpening);
+    };
+  }, []);
 
   return (
     <div className="page">

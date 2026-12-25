@@ -94,6 +94,12 @@ describe('containsDate', () => {
   it('nie myli dnia 12 z dniem 2', () => {
     expect(containsDate('12.03.2026', '2026-03-02')).toBe(false);
   });
+
+  it('nie zgaduje stulecia, gdy rok ma dwie cyfry', () => {
+    expect(containsDate('zawarto 12.03.26 r.', '2026-03-12')).toBe(true);
+    expect(containsDate('zawarto 12.03.26 r.', '1926-03-12')).toBe(false);
+    expect(containsDate('zawarto 12.03.26 r.', '2126-03-12')).toBe(false);
+  });
 });
 
 describe('containsName i containsCurrency', () => {
@@ -112,6 +118,9 @@ describe('containsName i containsCurrency', () => {
     ['Orlen SA', 'Orlen S.A.'],
     ['ABC spółka z o.o.', 'ABC sp. z o.o.'],
     ['Annę Kowal-\nczyk', 'Anna Kowalczyk'],
+    ['Pawłowi Kowalskiemu', 'Paweł Kowalski'],
+    ['Janowi Nowakowi', 'Jan Nowak'],
+    ['z Julią Mazur i Ewą Zielińską', 'Ewa Zielińska'],
   ])('rozpoznaje odmianę: %s', (text, name) => {
     expect(containsName(text, name)).toBe(true);
   });
@@ -119,6 +128,8 @@ describe('containsName i containsCurrency', () => {
   it('nie myli podobnych nazwisk ani powtórzonego imienia', () => {
     expect(containsName('Jan Nowak', 'Jan Nowacki')).toBe(false);
     expect(containsName('Jan Kowalski', 'Jan Jan')).toBe(false);
+    expect(containsName('Jan Kowalski', 'Jan Kowal')).toBe(false);
+    expect(containsName('Janusz Nowak', 'Jan Nowak')).toBe(false);
   });
 
   it('nie składa osoby z imienia i nazwiska dwóch różnych osób', () => {
@@ -130,6 +141,15 @@ describe('containsName i containsCurrency', () => {
     expect(containsCurrency('100 zł', 'PLN')).toBe(true);
     expect(containsCurrency('100 zł', 'EUR')).toBe(false);
     expect(containsCurrency('termin złożenia oferty', 'PLN')).toBe(false);
+  });
+});
+
+describe('hasMoney i lata', () => {
+  it('nie bierze roku za kwotę, ale przyjmuje taką cenę z walutą lub z tabeli', () => {
+    const isPaid = (text: string) => hasMoney(findAmounts(text), 2026, 'PLN');
+    expect(isPaid('Rok realizacji: 2026. Cena wynosi 500 PLN.')).toBe(false);
+    expect(isPaid('Cena wynosi 2026 PLN.')).toBe(true);
+    expect(isPaid('Usługa | 2026 | 23%')).toBe(true);
   });
 });
 

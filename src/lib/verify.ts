@@ -8,6 +8,7 @@ import {
   findSourcePage,
   hasMoney,
   hasUnsupportedAmount,
+  isCurrencyCode,
   normalize,
 } from './evidence';
 
@@ -42,7 +43,7 @@ export function verifyAnalysis(output: ModelOutput, source: Source): Analysis {
   const allAmounts = pages.flatMap((page) => page.amounts);
 
   const amounts = output.amounts.flatMap(({ value, currency, context, quote }) => {
-    if (!containsCurrency(wholeText, currency)) return [];
+    if (!isCurrencyCode(currency) || !containsCurrency(wholeText, currency)) return [];
     const sourcePage = findSourcePage(pages, quote, (page) =>
       hasMoney(page.amounts, value, currency),
     );
@@ -53,11 +54,11 @@ export function verifyAnalysis(output: ModelOutput, source: Source): Analysis {
     return sourcePage === null ? [] : [{ date, context, sourcePage }];
   });
   const isSupported = (sentence: string) => !hasUnsupportedAmount(sentence, allAmounts);
-  const sentences = output.summarySentences.filter(isSupported);
-  const keyPoints = output.keyPoints.filter(isSupported);
+  const sentences = uniqueBy(output.summarySentences, normalize).filter(isSupported);
+  const keyPoints = uniqueBy(output.keyPoints, normalize).filter(isSupported);
   if (sentences.length < 3 || keyPoints.length < 3) {
     throw new UnverifiedError(
-      'Model podał w opisie kwoty, których nie ma w dokumencie. Spróbuj ponownie.',
+      'Model podał w opisie powtórzenia albo kwoty, których nie ma w dokumencie. Spróbuj ponownie.',
     );
   }
 

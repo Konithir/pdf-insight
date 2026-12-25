@@ -7,6 +7,9 @@ import { removeInjections } from './lib/injection';
 import { extractPdf } from './lib/pdf';
 import { type Source, UnverifiedError, verifyAnalysis } from './lib/verify';
 
+/** Wspólny limit na zapytanie i ewentualne ponowienie. Worker sam kończy po 27 s. */
+const ANALYSIS_TIMEOUT_MS = 30_000;
+
 export type AnalysisState =
   | { status: 'idle' }
   | { status: 'working'; fileName: string; stage: string }
@@ -59,7 +62,9 @@ export function useAnalysis(onDone: (analysis: Analysis) => void) {
           pages,
           warnings,
         };
-        const request = async () => verifyAnalysis(await requestAnalysis(pages, signal), source);
+        const timeout = AbortSignal.timeout(ANALYSIS_TIMEOUT_MS);
+        const request = async () =>
+          verifyAnalysis(await requestAnalysis(pages, signal, timeout), source);
         const analysis = await request().catch((error: unknown) => {
           if (error instanceof UnverifiedError) return request();
           throw error;

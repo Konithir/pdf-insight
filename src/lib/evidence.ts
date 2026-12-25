@@ -43,6 +43,7 @@ const CURRENCIES: Readonly<Record<string, string>> = {
   CZK: 'czk|kč',
 };
 const ISO_CODES = new Set(Intl.supportedValuesOf('currency'));
+export const isCurrencyCode = (code: string) => ISO_CODES.has(code);
 const MARK = `(${Object.values(CURRENCIES).join('|')}|[a-z]{3})`;
 
 /** Między liczbą a walutą bywa „,-”, „netto”, koniec zakresu albo kwota słownie w nawiasie. */
@@ -102,6 +103,7 @@ export function findAmounts(text: string): FoundAmount[] {
     if (isNegative) before = before.slice(0, -1);
     const scale = SCALES.find(([pattern]) => pattern.test(after));
     if (scale) after = after.replace(scale[0], '').replace(/^\p{L}*\.?/u, '');
+    const isYear = !inCell && /^(?:19|20)\d\d$/.test(written);
     const size = Number((parseNumber(written) * (scale?.[1] ?? 1)).toFixed(4));
 
     // W „2 000 EUR 8 600” waluta należy do poprzedniej liczby, nie do 8 600.
@@ -112,7 +114,8 @@ export function findAmounts(text: string): FoundAmount[] {
         currency:
           (previousDigit ? null : toCurrencyCode(markBefore)) ??
           toCurrencyCode(CURRENCY_AFTER.exec(after)?.[1]),
-        isPlausible: size >= 1000 || /[.,]\d{2}$/.test(written) || (inCell && size >= 100),
+        isPlausible:
+          (size >= 1000 && !isYear) || /[.,]\d{2}$/.test(written) || (inCell && size >= 100),
       },
     ];
   });
@@ -142,6 +145,8 @@ export function hasUnsupportedAmount(sentence: string, known: readonly FoundAmou
 export function containsDate(text: string, isoDate: string): boolean {
   const source = normalize(text);
   const [year = '', month = '', day = ''] = isoDate.split('-');
+  // Dwie cyfry roku nie mówią, które to stulecie, więc przyjmujemy lata 1950-2049.
+  const canBeShort = Number(year) >= 1950 && Number(year) < 2050;
   const d = Number(day);
   const m = Number(month);
   const full = MONTHS[m - 1] ?? [];
@@ -156,7 +161,7 @@ export function containsDate(text: string, isoDate: string): boolean {
     `(?<!\\d)0?${d}${numericMonth}`,
     `(?<!\\d|\\d[-./])0?${d}${dash}\\d{1,2}${numericMonth}`,
     `(?<!\\d|\\d[-./])0?${d}[-./]0?${m}\\.?${dash}\\d{1,2}[-./]\\d{1,2}[-./]${year}(?!\\d)`,
-    `(?<!\\d|\\d[-./])0?${d}[-./]0?${m}[-./]${year.slice(2)}(?![-./]?\\d)`,
+    ...(canBeShort ? [`(?<!\\d|\\d[-./])0?${d}[-./]0?${m}[-./]${year.slice(2)}(?![-./]?\\d)`] : []),
     `(?<!\\d)0?${d}(?:\\.|-?go|st|nd|rd|th)?${range}(?: of)? (?:${names}),? ${year}`,
     `(?:${names}) 0?${d}(?:st|nd|rd|th)?,? ${year}`,
   ];
@@ -170,14 +175,17 @@ const stemOf = (word: string) =>
     .replace(/[aeiouyąęó]$/, '')
     .replaceAll('ą', 'ę');
 
+/** Końcówki odmiany imion, nazwisk i nazw. Dzięki nim „Janusz” nie potwierdza „Jana”. */
+const ENDING =
+  /^(?:i?(?:a|ą|e|ę|o|u|y|em|om|ami|ach|ów|owi|owie)|i|iego|iemu|ego|emu|ej|iej|im|ym|imi|ymi|ich|ych)?$/;
+
 /** To samo słowo w innym przypadku: „Anna” i „Annę”, „Jan” i „Janem”, „Krawiec” i „Krawcem”. */
 function sameWord(word: string, part: string): boolean {
   if (word === part) return true;
   if (part.length < 3) return false;
-  return (
-    [stemOf(part), part.replaceAll('ą', 'ę')].some((stem) =>
-      word.replaceAll('ą', 'ę').startsWith(stem),
-    ) && Math.abs(word.length - part.length) <= 3
+  const folded = word.replaceAll('ą', 'ę');
+  return [stemOf(part), part.replaceAll('ą', 'ę')].some(
+    (stem) => folded.startsWith(stem) && ENDING.test(folded.slice(stem.length)),
   );
 }
 

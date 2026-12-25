@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 import type { Analysis } from '../../shared/schema';
 import { downloadJson } from '../lib/file';
 import { formatAmount, formatDate, formatLanguage, formatPages, TYPE_LABELS } from '../lib/format';
@@ -57,6 +57,9 @@ function FactTable({ label, rows }: { label: string; rows: readonly FactRow[] })
 
 export function Results({ analysis }: { analysis: Analysis }) {
   const { document, entities, amounts, dates, warnings } = analysis;
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Czytnik ekranu i klawiatura przechodzą od razu do gotowego wyniku.
+  useEffect(() => heading.current?.focus(), [analysis]);
 
   return (
     <article className="panel results">
@@ -67,7 +70,9 @@ export function Results({ analysis }: { analysis: Analysis }) {
             {formatLanguage(document.language)}
             {document.date !== null && `, ${formatDate(document.date)}`}
           </p>
-          <h2>{document.title ?? document.fileName}</h2>
+          <h2 ref={heading} tabIndex={-1}>
+            {document.title ?? document.fileName}
+          </h2>
         </div>
         <button
           type="button"

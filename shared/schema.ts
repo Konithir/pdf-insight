@@ -39,7 +39,11 @@ export const AnalyzeRequestSchema = z.object({
 /** Zdania osobno, bo liczenia zdań w tekście psują skróty w rodzaju „sp. z o.o.”. */
 const summarySentences = z.array(nonEmpty).min(3).max(5);
 const keyPoints = z.array(nonEmpty).min(3).max(7);
-const language = z.string().regex(/^[a-z]{2}$/);
+const languageNames = new Intl.DisplayNames('en', { type: 'language', fallback: 'none' });
+const language = z
+  .string()
+  .regex(/^[a-z]{2}$/)
+  .refine((code) => languageNames.of(code) !== undefined, 'Nieznany kod języka.');
 
 const ModelDocumentSchema = z.object({
   language,
@@ -66,8 +70,14 @@ export const ModelOutputSchema = z.object({
   keywords: z.array(nonEmpty),
 });
 
-/** Drugie wywołanie dla długich dokumentów: scala opisy, ale nie dotyka kwot ani dat. */
-export const MergeOutputSchema = ModelOutputSchema.pick({
+/** Dwa zadania dla modelu, wykonywane równolegle: wypisanie faktów i opisanie dokumentu. */
+export const FactsSchema = ModelOutputSchema.pick({
+  organizations: true,
+  people: true,
+  amounts: true,
+  dates: true,
+});
+export const DescriptionSchema = ModelOutputSchema.pick({
   document: true,
   summarySentences: true,
   keyPoints: true,
@@ -108,5 +118,5 @@ export const ApiErrorSchema = z.object({
 
 export type Page = z.infer<typeof PageSchema>;
 export type ModelOutput = z.infer<typeof ModelOutputSchema>;
-export type MergeOutput = z.infer<typeof MergeOutputSchema>;
+export type Description = z.infer<typeof DescriptionSchema>;
 export type Analysis = z.infer<typeof AnalysisSchema>;

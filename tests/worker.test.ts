@@ -3,8 +3,12 @@ import worker, { type Env } from '../worker/src/index';
 import { modelOutput, pages } from './fixtures';
 
 const ORIGIN = 'https://konithir.github.io';
+const MAIN = '@cf/openai/gpt-oss-20b';
 
-function setup(run: () => Promise<unknown> = async () => ({ response: modelOutput }), ok = true) {
+function setup(
+  run: (model: string) => Promise<unknown> = async () => ({ response: modelOutput }),
+  ok = true,
+) {
   const ai = vi.fn(run);
   const env = {
     AI: { run: ai },
@@ -57,46 +61,55 @@ describe('Worker', () => {
     expect(await response.json()).toMatchObject({ error: { message: expect.any(String) } });
   });
 
-  it('przechodzi na drugi model, gdy pierwszy zawiedzie', async () => {
-    let calls = 0;
-    const { ai, send } = setup(async () => {
-      calls += 1;
-      if (calls === 1) throw new Error('niedostępny');
-      return { response: modelOutput };
-    });
-    expect((await send({ pages })).status).toBe(200);
-    expect(ai).toHaveBeenCalledTimes(2);
-  });
-
-  it('po błędnym JSON-ie pyta jeszcze raz', async () => {
-    const { ai, send } = setup(async () => ({
-      response: ai.mock.calls.length === 1 ? 'nie' : modelOutput,
-    }));
-    expect((await send({ pages })).status).toBe(200);
-    expect(ai.mock.calls.map(([model]: unknown[]) => model)).toEqual([
-      '@cf/openai/gpt-oss-20b',
-      '@cf/openai/gpt-oss-20b',
-    ]);
-  });
-
-  it('przechodzi na drugi model, gdy pierwszy milczy', async () => {
-    vi.useFakeTimers();
-    const { ai, send } = setup(() =>
-      ai.mock.calls.length === 1
-        ? new Promise(() => undefined)
-        : Promise.resolve({ response: modelOutput }),
+  /** Model główny robi to, co podano. Zapasowy odpowiada po 18 s, tak jak w pomiarach. */
+  const withSlowBackup = (main: () => Promise<unknown>) =>
+    setup((model) =>
+      model === MAIN
+        ? main()
+        : new Promise((resolve) => setTimeout(resolve, 18_000, { response: modelOutput })),
     );
-    const response = send({ pages });
+
+  it.each([
+    ['zawiedzie', 18_000, () => Promise.reject(new Error('niedostępny'))],
+    ['milczy', 26_000, () => new Promise(() => undefined)],
+  ])('czeka na wolny model zapasowy, gdy główny %s', async (_name, time, main) => {
+    vi.useFakeTimers();
+    const response = withSlowBackup(main).send({ pages });
+    await vi.advanceTimersByTimeAsync(time);
+    vi.useRealTimers();
+    expect((await response).status).toBe(200);
+  });
+
+  it('przyjmuje spóźnioną odpowiedź głównego modelu', async () => {
+    vi.useFakeTimers();
+    const response = withSlowBackup(
+      () => new Promise((resolve) => setTimeout(resolve, 12_000, { response: modelOutput })),
+    ).send({ pages });
     await vi.advanceTimersByTimeAsync(12_000);
     vi.useRealTimers();
     expect((await response).status).toBe(200);
+  });
+
+  it('kończy po 27 s, gdy milczą oba modele', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const response = setup(() => new Promise(() => undefined)).send({ pages });
+    await vi.advanceTimersByTimeAsync(27_000);
+    vi.useRealTimers();
+    expect((await response).status).toBe(504);
+  });
+
+  it('nie uruchamia zapasowego modelu, gdy główny odpowiada na czas', async () => {
+    const { ai, send } = setup();
+    expect((await send({ pages })).status).toBe(200);
+    expect(ai.mock.calls.map(([model]) => model)).toEqual([MAIN, MAIN]);
   });
 
   it('ogranicza rozumowanie i podaje schemat w formacie Workers AI', async () => {
     const { ai, send } = setup();
     await send({ pages });
     expect(ai).toHaveBeenCalledWith(
-      '@cf/openai/gpt-oss-20b',
+      MAIN,
       expect.objectContaining({
         reasoning_effort: 'low',
         response_format: {
