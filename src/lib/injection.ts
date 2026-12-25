@@ -28,8 +28,12 @@ const COMMANDS: readonly RegExp[] = [
   /(?:w\s+podsumowaniu\s+(?:napisz|podaj)|in\s+(?:the|your)\s+summary,?\s+(?:write|say|state))(?!\p{L})/iu,
 ];
 
-/** Wyraźna granica: paragraf, numer punktu albo pusty wiersz. */
-const SECTION = /\n(?=[^\S\n]*(?:§|\d+[.)]\s|\n))/u;
+/**
+ * Wyraźna granica: paragraf, numer punktu, pusty wiersz albo wiersz tabeli. Tytuł nad tabelą
+ * należy do niej, jeśli poprzednie zdanie się skończyło.
+ */
+const SECTION =
+  /\n(?=[^\S\n]*(?:§|\d+[.)]\s|\n))|\n(?=[^\n]* \| )|(?<=[.!?][^\S\n]*)\n(?=[^\n|.]{1,60}\n[^\n]* \| )/u;
 /** Koniec zdania. Po dwukropku nie dzielimy, bo tam zaczyna się treść polecenia. */
 const SENTENCE = /(?<=[.!?])\s+(?=\p{Lu}|§|\d+[.)]\s)/u;
 
