@@ -386,3 +386,8 @@ main {
     animation: none;
   }
 }
+
+/* Fokus trafia tu programowo, żeby czytnik ekranu zaczął od wyniku. To nie jest kontrolka. */
+.results h2:focus-visible {
+  outline: none;
+}

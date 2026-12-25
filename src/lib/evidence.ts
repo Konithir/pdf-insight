@@ -103,7 +103,9 @@ export function findAmounts(text: string): FoundAmount[] {
     if (isNegative) before = before.slice(0, -1);
     const scale = SCALES.find(([pattern]) => pattern.test(after));
     if (scale) after = after.replace(scale[0], '').replace(/^\p{L}*\.?/u, '');
-    const isYear = !inCell && /^(?:19|20)\d\d$/.test(written);
+    // Sama liczba w komórce może być ceną, ale „30 maja 2026 |” to data.
+    const isAlone = before.endsWith('| ') && /^ (?:\||$)/.test(after);
+    const isYear = !isAlone && /^(?:19|20)\d\d$/.test(written);
     const size = Number((parseNumber(written) * (scale?.[1] ?? 1)).toFixed(4));
 
     // W „2 000 EUR 8 600” waluta należy do poprzedniej liczby, nie do 8 600.
@@ -115,7 +117,9 @@ export function findAmounts(text: string): FoundAmount[] {
           (previousDigit ? null : toCurrencyCode(markBefore)) ??
           toCurrencyCode(CURRENCY_AFTER.exec(after)?.[1]),
         isPlausible:
-          (size >= 1000 && !isYear) || /[.,]\d{2}$/.test(written) || (inCell && size >= 100),
+          (size >= 1000 && !isYear) ||
+          /[.,]\d{2}$/.test(written) ||
+          (inCell && size >= 100 && !isYear),
       },
     ];
   });

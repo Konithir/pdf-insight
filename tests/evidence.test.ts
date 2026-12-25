@@ -148,6 +148,7 @@ describe('hasMoney i lata', () => {
   it('nie bierze roku za kwotę, ale przyjmuje taką cenę z walutą lub z tabeli', () => {
     const isPaid = (text: string) => hasMoney(findAmounts(text), 2026, 'PLN');
     expect(isPaid('Rok realizacji: 2026. Cena wynosi 500 PLN.')).toBe(false);
+    expect(isPaid('Etap 1 | 30 maja 2026 | 500,00 zł')).toBe(false);
     expect(isPaid('Cena wynosi 2026 PLN.')).toBe(true);
     expect(isPaid('Usługa | 2026 | 23%')).toBe(true);
   });
