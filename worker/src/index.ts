@@ -1,6 +1,7 @@
 import { AnalyzeRequestSchema, LIMITS } from '../../shared/schema';
 import { analyze } from './analyze';
 import { ModelOutputError, type RunModel } from './llm';
+import type { Prompt } from './prompts';
 
 export interface Env {
   AI: Pick<Ai, 'run'>;
@@ -13,12 +14,34 @@ export interface Env {
 const MAX_BODY_BYTES = LIMITS.totalChars * 3;
 const DEADLINE_MS = 27_000;
 /** Po tym czasie zostaje jeszcze szansa dla modelu zapasowego. */
-const MODEL_TIMEOUT_MS = 17_000;
+const MODEL_TIMEOUT_MS = 12_000;
+
+const toInput = ({ system, user }: Prompt, jsonSchema: Record<string, unknown>) => ({
+  messages: [
+    { role: 'system' as const, content: system },
+    { role: 'user' as const, content: user },
+  ],
+  response_format: {
+    type: 'json_schema' as const,
+    json_schema: { name: 'analiza', schema: jsonSchema },
+  },
+  temperature: 0.1,
+  max_completion_tokens: 4000,
+});
 
 /**
- * Modele w kolejności prób. Oba przyjmują to samo zapytanie, co pilnuje kompilator.
+ * Modele w kolejności prób. Pierwszy odpowiada zwykle w 3-9 s, zapasowy w 15-20 s.
+ * Oba mają ograniczone rozumowanie: zużyłoby czas i tokeny, a zadanie to odczyt danych.
  */
-const MODELS = ['@cf/google/gemma-4-26b-a4b-it', '@cf/zai-org/glm-4.7-flash'] as const;
+const MODELS = [
+  (ai: Env['AI'], input: ReturnType<typeof toInput>) =>
+    ai.run('@cf/openai/gpt-oss-20b', { ...input, reasoning_effort: 'low' }),
+  (ai: Env['AI'], input: ReturnType<typeof toInput>) =>
+    ai.run('@cf/zai-org/glm-4.7-flash', {
+      ...input,
+      chat_template_kwargs: { enable_thinking: false },
+    }),
+];
 
 class TimeoutError extends Error {}
 
@@ -32,32 +55,16 @@ function withDeadline<T>(promise: Promise<T>, deadline: number): Promise<T> {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-/**
- * Gdy model zawiedzie lub milczy zbyt długo, pyta następny. Ponowna próba po błędnym JSON-ie
- * zaczyna od drugiego modelu, bo ten sam zwykle powtarza swój błąd.
- */
+/** Gdy model zawiedzie lub milczy zbyt długo, pyta następny. */
 function createRunner(env: Env, deadline: number): RunModel {
-  return async ({ system, user }, jsonSchema, attempt) => {
+  return async (prompt, jsonSchema) => {
+    const input = toInput(prompt, jsonSchema);
     let lastError: unknown;
-    const order = attempt === 0 ? MODELS : MODELS.toReversed();
-    for (const model of order) {
+    for (const ask of MODELS) {
       if (Date.now() >= deadline) break;
       try {
         return await withDeadline(
-          env.AI.run(model, {
-            messages: [
-              { role: 'system', content: system },
-              { role: 'user', content: user },
-            ],
-            response_format: {
-              type: 'json_schema',
-              json_schema: { name: 'analiza', schema: jsonSchema },
-            },
-            // Rozumowanie zużyłoby czas i tokeny, a zadanie to odczyt danych.
-            chat_template_kwargs: { enable_thinking: false },
-            temperature: 0.1,
-            max_completion_tokens: 6000,
-          }),
+          ask(env.AI, input),
           Math.min(deadline, Date.now() + MODEL_TIMEOUT_MS),
         );
       } catch (error) {

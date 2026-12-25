@@ -20,9 +20,15 @@ const DESCRIPTION_FIELDS = `- document.language: kod ISO 639-1 głównego język
 - document.type: "faktura", "umowa", "oferta", "raport" albo "inne". Decyduje dokument główny, nie załączniki.
 - document.title: tytuł z dokumentu albo null.
 - document.date: data zawarcia lub wystawienia dokumentu głównego, RRRR-MM-DD, albo null.
-- summarySentences: 4-5 pełnych zdań. Kto, co, na jak długo, za ile, najważniejsze warunki.
-- keyPoints: 5-7 konkretnych ustaleń, najlepiej z liczbą lub terminem.
+- summarySentences: lista 4-5 krótkich zdań. Kto, co, na jak długo, za ile, najważniejsze warunki.
+- keyPoints: lista 5-7 konkretnych ustaleń, najlepiej z liczbą lub terminem.
 - keywords: 3-10 słów kluczowych.`;
+
+/** Bez wzoru model wpisuje całe streszczenie w jeden element listy, a resztę wypełnia śmieciami. */
+const DESCRIPTION_SHAPE = `"document": {"language": "..", "type": "..", "title": "..", "date": "RRRR-MM-DD"},
+  "summarySentences": ["Pierwsze zdanie.", "Drugie zdanie.", "Trzecie zdanie.", "Czwarte zdanie."],
+  "keyPoints": ["..", "..", "..", "..", ".."],
+  "keywords": ["..", ".."]`;
 
 /** Treść PDF nie może udawać znacznika końca dokumentu. */
 const withoutTags = (text: string) => text.replaceAll('<', '‹').replaceAll('>', '›');
@@ -43,7 +49,16 @@ ${DESCRIPTION_FIELDS}
   value to liczba (184500.00), na korektach ze znakiem minus, currency to kod ISO 4217 (zł to PLN).
   context mówi krótko, czego dotyczy kwota: netto lub brutto, okres (np. miesięcznie), a przy kwotach odrzuconych, budżetowych i historycznych także to.
 - dates: najważniejsze daty, do 20, RRRR-MM-DD, z krótkim context. Tylko pełne daty zapisane wprost. Nie wyliczaj terminów typu „14 dni od”.
-- quote: dosłowny, krótki fragment dokumentu (do 12 słów) zawierający tę kwotę lub datę.`,
+- quote: dosłowny, krótki fragment dokumentu (do 12 słów) zawierający tę kwotę lub datę.
+
+Kształt odpowiedzi, każde zdanie i każde ustalenie to osobny element listy:
+{
+  ${DESCRIPTION_SHAPE},
+  "organizations": [".."],
+  "people": [".."],
+  "amounts": [{"value": 0, "currency": "PLN", "context": "..", "quote": ".."}],
+  "dates": [{"date": "RRRR-MM-DD", "context": "..", "quote": ".."}]
+}`,
     user: `<dokument>\n${renderPages(pages)}\n</dokument>\n\nOpisz powyższy dokument jako JSON.`,
   };
 }
@@ -63,7 +78,12 @@ Dostajesz opisy kolejnych części jednego dokumentu. Połącz je w jeden opis c
 Pierwsza część zwykle zawiera tytuł, datę i strony dokumentu.
 
 Pola:
-${DESCRIPTION_FIELDS}`,
+${DESCRIPTION_FIELDS}
+
+Kształt odpowiedzi, każde zdanie i każde ustalenie to osobny element listy:
+{
+  ${DESCRIPTION_SHAPE}
+}`,
     user: `<dokument>\n${withoutTags(JSON.stringify(notes))}\n</dokument>\n\nPołącz opisy w jeden JSON.`,
   };
 }

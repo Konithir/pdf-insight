@@ -6,7 +6,7 @@ Wczytuje plik PDF, streszcza go w 3-5 zdaniach i zamienia treść w dane JSON o 
 
 ![Wynik analizy zmyślonej umowy z folderu samples](docs/wynik.jpg)
 
-Na zrzucie: `samples/umowa-testowa.pdf`, uruchomienie lokalne z modelem zastępczym (gpt-6.3-astra).
+Na zrzucie: `samples/umowa-testowa.pdf`, publiczne demo, model `gpt-oss-20b` z Workers AI. Analiza umowy trwa zwykle 5-10 s, także 12-stronicowej.
 
 ## Jak to działa
 

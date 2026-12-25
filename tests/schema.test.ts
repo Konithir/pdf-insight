@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AnalysisSchema, AnalyzeRequestSchema, LIMITS, ModelOutputSchema } from '../shared/schema';
+import { toContract } from '../worker/src/llm';
 import { analysis, modelOutput } from './fixtures';
 
 describe('AnalysisSchema', () => {
@@ -57,5 +58,13 @@ describe('AnalyzeRequestSchema', () => {
     expect(AnalyzeRequestSchema.safeParse(request('a'.repeat(LIMITS.totalChars + 1))).success).toBe(
       false,
     );
+  });
+});
+
+describe('schemat dla modelu', () => {
+  it('nie łączy `format` z `pattern`, bo Workers AI odrzuca takie zapytanie', () => {
+    const json = JSON.stringify(toContract(ModelOutputSchema).jsonSchema);
+    expect(json).toContain('"pattern"');
+    expect(json).not.toContain('"format"');
   });
 });

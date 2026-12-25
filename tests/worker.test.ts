@@ -68,14 +68,14 @@ describe('Worker', () => {
     expect(ai).toHaveBeenCalledTimes(2);
   });
 
-  it('po błędnym JSON-ie pyta drugi model', async () => {
+  it('po błędnym JSON-ie pyta jeszcze raz', async () => {
     const { ai, send } = setup(async () => ({
       response: ai.mock.calls.length === 1 ? 'nie' : modelOutput,
     }));
     expect((await send({ pages })).status).toBe(200);
     expect(ai.mock.calls.map(([model]: unknown[]) => model)).toEqual([
-      '@cf/google/gemma-4-26b-a4b-it',
-      '@cf/zai-org/glm-4.7-flash',
+      '@cf/openai/gpt-oss-20b',
+      '@cf/openai/gpt-oss-20b',
     ]);
   });
 
@@ -87,18 +87,18 @@ describe('Worker', () => {
         : Promise.resolve({ response: modelOutput }),
     );
     const response = send({ pages });
-    await vi.advanceTimersByTimeAsync(17_000);
+    await vi.advanceTimersByTimeAsync(12_000);
     vi.useRealTimers();
     expect((await response).status).toBe(200);
   });
 
-  it('wyłącza rozumowanie i podaje schemat w formacie Workers AI', async () => {
+  it('ogranicza rozumowanie i podaje schemat w formacie Workers AI', async () => {
     const { ai, send } = setup();
     await send({ pages });
     expect(ai).toHaveBeenCalledWith(
-      '@cf/google/gemma-4-26b-a4b-it',
+      '@cf/openai/gpt-oss-20b',
       expect.objectContaining({
-        chat_template_kwargs: { enable_thinking: false },
+        reasoning_effort: 'low',
         response_format: {
           type: 'json_schema',
           json_schema: { name: 'analiza', schema: expect.objectContaining({ type: 'object' }) },

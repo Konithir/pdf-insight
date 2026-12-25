@@ -2,11 +2,7 @@ import { z } from 'zod';
 import type { Prompt } from './prompts';
 
 /** Minimalny kontrakt, dzięki któremu testy podstawiają własny model. */
-export type RunModel = (
-  prompt: Prompt,
-  jsonSchema: Record<string, unknown>,
-  attempt: number,
-) => Promise<unknown>;
+export type RunModel = (prompt: Prompt, jsonSchema: Record<string, unknown>) => Promise<unknown>;
 
 export class ModelOutputError extends Error {}
 
@@ -24,7 +20,12 @@ export interface Contract<T> {
 }
 export const toContract = <T>(schema: z.ZodType<T>): Contract<T> => ({
   schema,
-  jsonSchema: z.toJSONSchema(schema),
+  jsonSchema: z.toJSONSchema(schema, {
+    // Workers AI odrzuca pole, które ma naraz `format` i `pattern`. Wzorzec jest dokładniejszy.
+    override: ({ jsonSchema }) => {
+      if (jsonSchema.pattern !== undefined) delete jsonSchema.format;
+    },
+  }),
 });
 
 /** Modele zwracają JSON jako obiekt, tekst albo tekst w bloku ```json. */
@@ -59,7 +60,7 @@ export async function askForJson<T>(
       : prompt.user;
     try {
       const result = schema.safeParse(
-        parseModelResponse(await run({ system: prompt.system, user }, jsonSchema, attempt)),
+        parseModelResponse(await run({ system: prompt.system, user }, jsonSchema)),
       );
       if (result.success) return result.data;
       problem = result.error.issues
